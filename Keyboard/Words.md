@@ -338,8 +338,17 @@ Each additional language uses open-licensed sources kept outside the repository:
 
 - Vocabularies (`Words_<lang>.txt`, 36,000 entries each): [FrequencyWords 2018](https://github.com/hermitdave/FrequencyWords) (CC BY-SA 4.0) combined with corpus normalization (`Scripts/prepare-languages.py`).
 - Phrase models (`ContextModel_<lang>.bin`, `MKLM` v1, 55k bigrams + 28k trigrams): [Tatoeba](https://tatoeba.org/) training split (CC BY 2.0 FR), [Google Books Ngram Frequency v3](https://github.com/orgtre/google-books-ngram-frequency) (CC BY 3.0) for `es`, `fr`, `de`, `it`, `ru`, `he`, and [Wikimedia Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (CC BY-SA 4.0) supplements (`Scripts/build-language-context-models.py`).
-- Neural word predictors (`Predictor_<lang>.bin`, `MKWP` v2, 7,500 tokens, int8 row-quantized, ~1.14 MB each) and layout-specific CTC swipe models (`SwipeModel_<lang>.bin`, `MKS2`, 8-layer Conv1d, width 48, ~220 KB each): trained on Apple Silicon MPS via `Scripts/train-language-models.py`.
+- Neural word predictors (`Predictor_<lang>.bin`, `MKWP` v2, 7,500 tokens, int8 row-quantized, ~1.14 MB each) and layout-specific CTC swipe models (`SwipeModel_<lang>.bin`, `MKS2`, 8-layer Conv1d, width 64, ~380 KB each): trained on Apple Silicon MPS via `Scripts/train-language-models.py`.
 - Localized emoji search (`Emoji_<lang>.txt`): [Unicode CLDR](https://github.com/unicode-org/cldr-json) annotations (Unicode License v3).
+
+Hebrew training removes cantillation and vowel marks while preserving word boundaries. For example, בית־ספר and בֵּית־סֵפֶר both contribute בית and ספר. Rebuild the splits from raw sentences before retraining. The old training text has already lost these boundaries.
+
+To rebuild just Hebrew, set `RAW` to the directory with the original Tatoeba, Wikipedia, FrequencyWords, CLDR and n-gram inputs and `SPLITS` to a fresh output directory. Use the training environment with PyArrow, NumPy and PyTorch installed.
+
+    python3 Scripts/prepare-languages.py --raw-dir "$RAW" --splits-dir "$SPLITS" --langs he
+    python3 Scripts/build-language-context-models.py --raw-dir "$RAW" --splits-dir "$SPLITS" --langs he
+    python3 Scripts/train-language-models.py --splits-dir "$SPLITS" --langs he
+    Scripts/benchmark-multilingual.sh he "$SPLITS" --split test --max-sentences 350
 
 ### Held-out test evaluation across all 19 additional languages
 
@@ -362,7 +371,7 @@ Every language's Tatoeba sentences were hash-split into strictly disjoint `train
 | Persian (`fa`) | 90.2% (strip 92.1%) | 88.8% (strip 100.0%) | 0.0% (1/2,457) | 24.6% -> 30.1% | 26.7% / 56.7% / 78.1% | 97.3% / 100.0% | 97.8% / 99.8% |
 | Ukrainian (`uk`) | 93.5% (strip 95.1%) | 100.0% (strip 100.0%) | 0.0% (0/1,340) | 22.7% -> 31.0% | 41.2% / 66.6% / 79.5% | 100.0% / 100.0% | 99.8% / 100.0% |
 | Swedish (`sv`) | 95.3% (strip 96.9%) | 94.9% (strip 98.9%) | 0.1% (1/1,875) | 30.9% -> 36.1% | 39.8% / 61.6% / 77.1% | 99.5% / 100.0% | 99.7% / 100.0% |
-| Hebrew (`he`) | 91.6% (strip 93.5%) | n/a | 0.0% (0/1,570) | 23.6% -> 29.7% | 26.7% / 56.2% / 80.1% | 97.4% / 99.6% | 95.7% / 99.8% |
+| Hebrew (`he`) | 91.6% (strip 93.1%) | n/a | 0.0% (0/1,570) | 23.8% -> 30.5% | 26.7% / 56.7% / 80.3% | 91.9% / 99.2% | 91.6% / 98.7% |
 | Greek (`el`) | 95.6% (strip 96.4%) | 98.0% (strip 100.0%) | 0.4% (7/1,681) | 27.0% -> 32.0% | 40.7% / 61.9% / 73.4% | 98.4% / 100.0% | 98.1% / 100.0% |
 | Czech (`cs`) | 93.5% (strip 95.7%) | 96.7% (strip 99.6%) | 0.3% (5/1,557) | 20.0% -> 28.4% | 27.0% / 47.3% / 67.5% | 97.5% / 100.0% | 98.6% / 100.0% |
 | Romanian (`ro`) | 94.0% (strip 95.5%) | 94.2% (strip 100.0%) | 0.3% (6/2,017) | 26.8% -> 32.0% | 37.7% / 62.2% / 75.5% | 97.8% / 100.0% | 98.3% / 100.0% |

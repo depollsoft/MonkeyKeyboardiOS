@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Train compact on-device neural word predictors (MKWP v2) and layout-specific
-CTC swipe gesture models (MKS2) for the 9 additional languages on Apple Silicon MPS.
+CTC swipe gesture models (MKS2) for the 19 additional languages on Apple Silicon MPS.
 
 Both formats stay quantized/compact for the iOS keyboard extension memory budget.
 """
@@ -8,12 +8,9 @@ Both formats stay quantized/compact for the iOS keyboard extension memory budget
 from __future__ import annotations
 
 import argparse
-import hashlib
 import math
-import re
 import struct
 import time
-import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -21,6 +18,8 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn.utils.fusion import fuse_conv_bn_eval
+
+from language_text import clean_text, lower_for, tokenize_for_predictor
 
 LANGS = [
     "es", "fr", "de", "pt", "it", "ru", "ar", "tr", "id",
@@ -52,34 +51,6 @@ LAYOUT_ROWS = {
 
 SPECIAL = ["<bos>", "<unk>", "<num>", "<comma>"]
 BOS, UNKNOWN, NUMBER, CLAUSE = range(len(SPECIAL))
-ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
-HEBREW_NIQQUD = re.compile(r"[\u0591-\u05C7]")
-
-
-def clean_text(lang: str, text: str) -> str:
-    text = unicodedata.normalize("NFC", text)
-    if lang == "ar":
-        return ARABIC_DIACRITICS.sub("", text)
-    if lang == "fa":
-        text = ARABIC_DIACRITICS.sub("", text)
-        return (
-            text.replace("\u064A", "\u06CC")
-            .replace("\u0649", "\u06CC")
-            .replace("\u0643", "\u06A9")
-            .replace("\u06C0", "\u0647")
-            .replace("\u200C", " ")
-        )
-    if lang == "he":
-        return HEBREW_NIQQUD.sub("", text)
-    if lang == "ro":
-        return text.replace("ş", "ș").replace("Ş", "Ș").replace("ţ", "ț").replace("Ţ", "Ț")
-    return text
-
-
-def lower_for(lang: str, s: str) -> str:
-    if lang == "tr":
-        return s.replace("I", "ı").replace("İ", "i").lower()
-    return s.lower()
 
 
 def build_alphabet(lang: str):
@@ -254,10 +225,6 @@ def build_alphabet(lang: str):
     return ordered, centers, cols, swipe_keys
 
 
-def clean_arabic(text: str) -> str:
-    return ARABIC_DIACRITICS.sub("", text)
-
-
 # ---------------------------------------------------------------------------
 # 1. Neural Word Predictor (MKWP v2)
 # ---------------------------------------------------------------------------
@@ -267,28 +234,6 @@ EMBEDDING = 48
 HIDDEN = 256
 FEATURES = 64
 MAX_VOCAB = 7_500
-
-
-def tokenize_for_predictor(lang: str, line: str) -> list[str]:
-    line = clean_text(lang, line)
-    # Split clauses on comma/semicolon/colon/dash (except Greek where ';' is question mark)
-    clause_chars = ",:،؛—–" if lang == "el" else ",;:،؛—–"
-    sentence_chars = ".!?؟…;" if lang == "el" else ".!?؟…"
-    tokens = []
-    for chunk in re.findall(r"[.!?؟…]+|[,;:،؛—–]|[0-9]+|[^\s,;:،؛—–.!?؟…\"'«»()\[\]{}]+(?:'[^\s,;:،؛—–.!?؟…\"'«»()\[\]{}]+)?", line):
-        if any(c in sentence_chars for c in chunk):
-            if tokens and tokens[-1] != "<bos>":
-                tokens.append("<bos>")
-        elif chunk in clause_chars:
-            if tokens and tokens[-1] not in ("<comma>", "<bos>"):
-                tokens.append("<comma>")
-        elif chunk.isdigit():
-            tokens.append("<num>")
-        else:
-            w = lower_for(lang, chunk.replace("’", "'").strip("'"))
-            if w:
-                tokens.append(w)
-    return tokens
 
 
 class WordPredictorNet(nn.Module):
