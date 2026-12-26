@@ -788,13 +788,15 @@ final class KeyboardFeaturesUITests: XCTestCase {
             kb.holdKey("pasteText", duration: 0.7)
             XCTAssertTrue(waitFor(app.cells["clipboard.item.\(index)"]))
         }
-        // Hiding the keyboard detaches the UIInputView; tapping the editor again must resume capture.
+        // Start empty so the tap to reopen the keyboard cannot reposition the caret in "Aa".
         app.buttons["Back to keyboard"].tap()
+        app.buttons["Clear"].tap()
+        kb.assertEditor("")
         XCTAssertTrue(waitFor(app.buttons["Hide keyboard"]))
         app.buttons["Hide keyboard"].tap()
         kb.editor.tap()
         kb.tapAfterReattachment("b")
-        kb.assertEditor("Aab")
+        kb.assertEditor("B")
         app.buttons["Copy"].tap()
         kb.holdKey("pasteText", duration: 0.7)
         XCTAssertTrue(waitFor(app.cells["clipboard.item.2"]))
@@ -979,8 +981,9 @@ final class KeyboardFeaturesUITests: XCTestCase {
         XCTAssertTrue(waitFor(editAlert, timeout: 4))
         let alertField = editAlert.textFields.firstMatch
         alertField.tap()
-        let clearString = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6)
-        alertField.typeText(clearString + "Zqxk")
+        alertField.typeKey("a", modifierFlags: .command)
+        alertField.typeText("Zqxk")
+        XCTAssertEqual(alertField.value as? String, "Zqxk")
         let saveButton = editAlert.buttons["Save"]
         XCTAssertTrue(waitFor(saveButton, timeout: 4))
         if !(saveButton.isEnabled && saveButton.isHittable) {
