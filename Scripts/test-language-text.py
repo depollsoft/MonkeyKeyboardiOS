@@ -35,10 +35,12 @@ class LanguageTextTests(unittest.TestCase):
         prepare = runpy.run_path(str(Path(__file__).with_name("prepare-languages.py")))
         first = "שלום " * 22 + "עולם"
         second = "בית־ספר " * 15 + "חדש"
-        paragraph = f"{first}׃ {second}׃"
-        self.assertGreater(len(paragraph), 200)
-        self.assertEqual(prepare["wiki_sentences"]([paragraph], "he", 2),
-                         [first + ".", second.replace("־", " ") + "."])
+        for separator in ("׃ ", "׃"):
+            with self.subTest(separator=separator):
+                paragraph = f"{first}{separator}{second}׃"
+                self.assertGreater(len(paragraph), 200)
+                self.assertEqual(prepare["wiki_sentences"]([paragraph], "he", 2),
+                                 [first + ".", second.replace("־", " ") + "."])
 
     def test_other_language_rules(self):
         self.assertEqual(clean_text("ar", "شُكْرًا"), "شكرا")

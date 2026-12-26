@@ -124,9 +124,10 @@ def wiki_sentences(paragraphs, lang: str, max_sentences: int) -> list[str]:
     for raw in paragraphs:
         if not raw:
             continue
-        # Recognize sof pasuq before applying the per-sentence length limit.
+        # Sof pasuq ends a verse even without a space. Supply the separator
+        # before normalization turns it into an ordinary period.
         if lang == "he":
-            raw = clean_text(lang, raw)
+            raw = clean_text(lang, raw.replace("\u05C3", "\u05C3 "))
         for seg in splitter.split(raw):
             seg = seg.strip() if lang == "he" else clean_text(lang, seg.strip())
             if 15 <= len(seg) <= 200 and not seg.startswith(("==", "|", "*", "{", "http")):
