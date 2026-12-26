@@ -6,14 +6,20 @@ private final class EnglishPredictorResource: NSObject {}
 /// Fixed-window word model. All four matrices stay in signed bytes in
 /// the mapped resource. Neither input text nor predictions are cached.
 final class EnglishPredictor: Sendable {
-    static func load() -> EnglishPredictor? {
-        guard let url = Bundle(for: EnglishPredictorResource.self)
-                .url(forResource: "EnglishPredictor", withExtension: "bin"),
+    static func load(for language: KeyboardLanguage = .english) -> EnglishPredictor? {
+        guard let url = KeyboardLanguage.resourceURL(
+                forResource: language.predictorResource,
+                withExtension: "bin",
+                in: Bundle(for: EnglishPredictorResource.self)
+              ),
               let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        return EnglishPredictor(data: data)
+        return EnglishPredictor(data: data, language: language)
     }
 
+    let language: KeyboardLanguage
+    private let alphabet: KeyboardAlphabet
     private let words: [String]
+    private let foldedWords: [String]
     private let index: [String: Int]
     private let aliases: [String: Int]
     private let byInitial: [[Int]]
@@ -30,7 +36,8 @@ final class EnglishPredictor: Sendable {
     // clause break respectively. Never offer these as words.
     private static let special = ["<bos>", "<unk>", "<num>", "<comma>"]
 
-    init?(data: Data) {
+    init?(data: Data, language: KeyboardLanguage = .english) {
+        let alphabet = language.alphabet
         var reader = Reader(data: data)
         guard reader.string(4) == "MKWP", reader.integer() == 2,
               let history = reader.integer(), (1...8).contains(history),
@@ -40,16 +47,23 @@ final class EnglishPredictor: Sendable {
               let count = reader.integer(), count > Self.special.count else { return nil }
 
         var words = [String]()
+        var foldedWords = [String]()
         var index = [String: Int]()
         words.reserveCapacity(count)
+        foldedWords.reserveCapacity(count)
         index.reserveCapacity(count)
         for id in 0..<count {
-            guard let size = reader.byte(), (1...32).contains(size),
+            guard let size = reader.byte(), (1...64).contains(size),
                   let word = reader.string(size), index[word] == nil else { return nil }
             if id < Self.special.count {
                 guard Self.special[id] == word else { return nil }
-            } else {
+                foldedWords.append(word)
+            } else if language == .english {
                 guard word.utf8.allSatisfy({ (97...122).contains($0) || $0 == 39 }) else { return nil }
+                foldedWords.append(word)
+            } else {
+                guard word.allSatisfy({ language.isLanguageLetter($0) }) else { return nil }
+                foldedWords.append(alphabet.fold(word))
             }
             index[word] = id
             words.append(word)
@@ -59,8 +73,11 @@ final class EnglishPredictor: Sendable {
               let first = reader.dense(hidden, history * embedding),
               let second = reader.dense(features, hidden),
               let output = reader.dense(count, features), reader.offset == data.count else { return nil }
+        self.language = language
+        self.alphabet = alphabet
         self.historySize = history
         self.words = words
+        self.foldedWords = foldedWords
         self.index = index
         self.prior = prior
         self.embeddings = embeddings
@@ -70,21 +87,28 @@ final class EnglishPredictor: Sendable {
         self.storage = data
 
         var aliases = [String: Int]()
-        var buckets = Array(repeating: [Int](), count: 26)
+        var buckets = Array(repeating: [Int](), count: alphabet.count)
         for (id, word) in words.enumerated() where id >= Self.special.count {
-            if let first = word.utf8.first, (97...122).contains(first) {
-                buckets[Int(first - 97)].append(id)
+            if let firstChar = word.first, let bucketIdx = alphabet.keyIndex(for: firstChar) {
+                buckets[bucketIdx].append(id)
             }
             if word.contains("'") {
                 let bare = word.replacingOccurrences(of: "'", with: "")
                 if (index[bare] == nil || bare == "wont"), aliases[bare] == nil {
                     aliases[bare] = id
                 }
+            } else if language != .english {
+                let folded = foldedWords[id]
+                if folded != word, index[folded] == nil, aliases[folded] == nil {
+                    aliases[folded] = id
+                }
             }
         }
         self.aliases = aliases
         self.byInitial = buckets
-        self.ingWords = words.indices.filter { words[$0].count >= 5 && words[$0].hasSuffix("ing") }
+        self.ingWords = language == .english
+            ? words.indices.filter { words[$0].count >= 5 && words[$0].hasSuffix("ing") }
+            : []
     }
 
     // Keep addresses whole, including punctuation that would otherwise
@@ -107,11 +131,11 @@ final class EnglishPredictor: Sendable {
     }
 
     /// Extract only the last few tokens in the current sentence. Never
-    /// train or predict on fragments of identifiers and non-English words.
-    static func history(in before: String) -> [String] {
+    /// train or predict on fragments of identifiers and foreign-script words.
+    static func history(in before: String, language: KeyboardLanguage = .english) -> [String] {
         let window = before.suffix(160)
         let line = window.lastIndex(where: \.isNewline).map { window[window.index(after: $0)...] } ?? window
-        let chunks = line.split { $0.isWhitespace || "[](){}“”\"".contains($0) }
+        let chunks = line.split { $0.isWhitespace || "[](){}“”\"«»".contains($0) }
         var result = [String]()
         var token = ""
         func finish() {
@@ -122,8 +146,14 @@ final class EnglishPredictor: Sendable {
             let numeric = word.trimmingCharacters(in: CharacterSet(charactersIn: "$£€%"))
             if !numeric.isEmpty && numeric.utf8.allSatisfy({ (48...57).contains($0) }) {
                 result.append("<num>")
-            } else if word.utf8.allSatisfy({ (97...122).contains($0 | 32) || $0 == 39 }) {
-                result.append(word.lowercased())
+            } else if language == .english {
+                if word.utf8.allSatisfy({ (97...122).contains($0 | 32) || $0 == 39 }) {
+                    result.append(word.lowercased())
+                } else {
+                    result.append("<unk>")
+                }
+            } else if word.allSatisfy({ language.isLanguageLetter($0) }) {
+                result.append(language.lowercased(word))
             } else {
                 result.append("<unk>")
             }
@@ -131,11 +161,11 @@ final class EnglishPredictor: Sendable {
         scan: for chunk in chunks.reversed() {
             let address = isAddress(chunk)
             for ch in chunk.reversed() {
-                if ".!?…".contains(ch) {
+                if ".!?…؟".contains(ch) || (language == .greek && ch == ";") {
                     finish()
                     break scan
                 }
-                if ",:;—–".contains(ch) {
+                if ",:;،؛—–".contains(ch) {
                     finish()
                     if result.last != "<comma>" { result.append("<comma>") }
                 } else if address {
@@ -159,7 +189,8 @@ final class EnglishPredictor: Sendable {
     /// The number token deliberately loses magnitude. Only favor
     /// clock and duration units for short, plain numbers in messages
     /// about timing. A year, a price or a percentage is different.
-    static func timeSuggestions(in before: String, history: [String]) -> [String] {
+    static func timeSuggestions(in before: String, history: [String], language: KeyboardLanguage = .english) -> [String] {
+        guard language == .english else { return [] }
         guard history.count >= 3, history.last == "<num>",
               let preposition = history.dropLast().last, preposition == "in" || preposition == "at" else { return [] }
         let digits = before.suffix(8).reversed().drop(while: \.isWhitespace).prefix(while: { !$0.isWhitespace })
@@ -274,19 +305,32 @@ final class EnglishPredictor: Sendable {
             }
             let frequency = logFrequency(lower, rank: rank)
             let neural = logProbabilities(for: lower)?.context ?? (frequency - 1.2)
-            let mixture = log(0.65 * exp(neural) + 0.35 * exp(phraseLogProbability))
-            return mixture + 0.04 * frequency + 0.04 * evidence + specificity
+            // Favor sentence context for short continuations. The
+            // phrase component can still surface a strong local match.
+            let mixture = log(0.80 * exp(neural) + 0.20 * exp(phraseLogProbability))
+            return mixture + 0.02 * frequency + 0.04 * evidence + specificity
         }
 
         func mostLikely(prefix: String = "", limit: Int) -> [String] {
             guard limit > 0 else { return [] }
+            let foldedPrefix = model.language == .english ? prefix : model.alphabet.fold(prefix)
             var best = [Int]()
             var cutoff = -Float.infinity
             func consider(_ id: Int) {
                 guard scores[id] > cutoff else { return }
                 let word = model.words[id]
-                guard (prefix.isEmpty || (word != prefix && word.hasPrefix(prefix))),
-                      !SwipeLexicon.isExcludedCompletion(word) else { return }
+                let matches: Bool
+                if prefix.isEmpty {
+                    matches = true
+                } else if word != prefix && word.hasPrefix(prefix) {
+                    matches = true
+                } else if model.language != .english {
+                    let folded = model.foldedWords[id]
+                    matches = folded != foldedPrefix && folded.hasPrefix(foldedPrefix)
+                } else {
+                    matches = false
+                }
+                guard matches, !SwipeLexicon.isExcludedCompletion(word) else { return }
                 let at = best.firstIndex(where: { scores[$0] < scores[id] }) ?? best.count
                 best.insert(id, at: at)
                 if best.count > limit { best.removeLast() }
@@ -294,8 +338,8 @@ final class EnglishPredictor: Sendable {
             }
             if prefix.isEmpty {
                 for id in EnglishPredictor.special.count..<scores.count { consider(id) }
-            } else if let first = prefix.utf8.first, (97...122).contains(first) {
-                for id in model.byInitial[Int(first - 97)] { consider(id) }
+            } else if let firstChar = prefix.first, let bucketIdx = model.alphabet.keyIndex(for: firstChar) {
+                for id in model.byInitial[bucketIdx] { consider(id) }
             }
             return best.map { model.words[$0] }
         }
@@ -316,11 +360,14 @@ final class EnglishPredictor: Sendable {
             vDSP_vsadd(values, 1, &offset, values, 1, vDSP_Length(n))
             vvexpf(&exponentials, values, &n)
             let sum = vDSP.sum(exponentials)
-            ingMass = Double(ingWords.reduce(Float.zero) { $0 + exponentials[$1] } / sum)
+            if !ingWords.isEmpty {
+                ingMass = Double(ingWords.reduce(Float.zero) { $0 + exponentials[$1] } / sum)
+            }
             offset = -log(sum)
             vDSP_vsadd(values, 1, &offset, values, 1, vDSP_Length(n))
         }
-        return Prediction(model: self, scores: scores, contracted: Self.contractedPair(history), ingMass: ingMass)
+        let contracted = language == .english ? Self.contractedPair(history) : nil
+        return Prediction(model: self, scores: scores, contracted: contracted, ingMass: ingMass)
     }
 
     private func logits(history: [String], using bytes: UnsafeBufferPointer<Int8>) -> [Float] {

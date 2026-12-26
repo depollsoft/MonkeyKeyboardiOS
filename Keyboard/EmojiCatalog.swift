@@ -13,14 +13,21 @@ struct EmojiCatalog: Sendable {
     private final class Cache: @unchecked Sendable {
         private let lock = NSLock()
         private var loaded: EmojiCatalog?
+        private var loadedLanguage: KeyboardLanguage = .english
 
-        var current: EmojiCatalog {
+        func catalog(for language: KeyboardLanguage) -> EmojiCatalog {
             lock.withLock {
-                if let loaded { return loaded }
-                let catalog = EmojiCatalog()
+                if let loaded, loadedLanguage == language { return loaded }
+                let catalog = EmojiCatalog(language: language)
                 loaded = catalog
+                loadedLanguage = language
                 return catalog
             }
+        }
+
+        var current: EmojiCatalog {
+            let lang = lock.withLock { loadedLanguage }
+            return catalog(for: lang)
         }
 
         func clear() {
@@ -30,11 +37,29 @@ struct EmojiCatalog: Sendable {
 
     private static let cache = Cache()
     static var shared: EmojiCatalog { cache.current }
+    static func shared(for language: KeyboardLanguage) -> EmojiCatalog { cache.catalog(for: language) }
     static func clearCache() { cache.clear() }
+    let language: KeyboardLanguage
     let entries: [Entry]
     private let index: [String: Int]
 
-    private init() {
+    private init(language: KeyboardLanguage = .english) {
+        self.language = language
+        var localized = [String: (name: String, keywords: String)]()
+        if let overlayName = language.emojiOverlayResource,
+           let overlayURL = KeyboardLanguage.resourceURL(
+               forResource: overlayName,
+               withExtension: "txt",
+               in: Bundle(for: EmojiResources.self)
+           ),
+           let overlayData = try? Data(contentsOf: overlayURL, options: .mappedIfSafe),
+           let overlayText = String(data: overlayData, encoding: .utf8) {
+            for row in overlayText.split(separator: "\n") where !row.hasPrefix("#") {
+                let fields = row.split(separator: "\t", omittingEmptySubsequences: false)
+                guard fields.count == 3 else { continue }
+                localized[String(fields[0])] = (String(fields[1]), String(fields[2]))
+            }
+        }
         let url = Bundle(for: EmojiResources.self).url(forResource: "Emoji", withExtension: "txt")
         let data = url.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
             .flatMap { String(data: $0, encoding: .utf8) } ?? ""
@@ -46,10 +71,15 @@ struct EmojiCatalog: Sendable {
             let glyphs = fields[3].split(separator: " ").compactMap(Self.supportedGlyph)
             guard !glyphs.isEmpty else { continue }
             for glyph in glyphs { index[glyph] = entries.count }
-            let name = String(fields[1])
-            let searchText = "\(name) \(fields[2])".folding(options: [.diacriticInsensitive, .caseInsensitive],
-                                                          locale: Locale(identifier: "en_US"))
-            entries.append(Entry(name: name, category: String(fields[0]), glyphs: glyphs, searchText: searchText))
+            let englishName = String(fields[1])
+            let englishKeywords = String(fields[2])
+            let loc = localized[glyphs[0]]
+            let displayName = (loc?.name.isEmpty == false ? loc!.name : englishName)
+            let combined = loc.map { "\($0.name) \($0.keywords) \(englishName) \(englishKeywords)" }
+                ?? "\(englishName) \(englishKeywords)"
+            let searchText = combined.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                                              locale: language.locale)
+            entries.append(Entry(name: displayName, category: String(fields[0]), glyphs: glyphs, searchText: searchText))
         }
         self.entries = entries
         self.index = index
@@ -72,13 +102,15 @@ struct EmojiCatalog: Sendable {
     }
 
     func search(_ query: String) -> [String] {
-        let text = query.lowercased().trimmingCharacters(in: .whitespaces)
+        let text = query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: language.locale)
+            .trimmingCharacters(in: .whitespaces)
         let terms = text.split(separator: " ")
         guard !terms.isEmpty else { return [] }
         var exact = [String](), prefixes = [String](), matches = [String]()
         for entry in entries where terms.allSatisfy({ entry.searchText.contains($0) }) {
             let glyph = entry.glyphs[0]
-            if entry.name.lowercased() == text { exact.append(glyph) }
+            let foldedName = entry.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: language.locale)
+            if foldedName == text { exact.append(glyph) }
             else if entry.searchText.hasPrefix(text) { prefixes.append(glyph) }
             else { matches.append(glyph) }
         }

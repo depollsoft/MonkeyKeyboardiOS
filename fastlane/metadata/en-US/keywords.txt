@@ -1,0 +1,1 @@
+english,autocorrect,dictation,emoji,clipboard,themes,symbols,punctuation,one handed,qwerty,thumbs

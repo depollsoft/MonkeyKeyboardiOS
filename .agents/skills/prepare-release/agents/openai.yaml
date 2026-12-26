@@ -1,0 +1,3 @@
+interface:
+  display_name: "Prepare MonkeyBoard Release"
+  short_description: "Prepare MonkeyBoard for TestFlight or the App Store"

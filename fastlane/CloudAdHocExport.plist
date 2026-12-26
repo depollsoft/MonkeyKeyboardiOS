@@ -10,5 +10,7 @@
     <string>43AWMS3YJX</string>
     <key>manageAppVersionAndBuildNumber</key>
     <false/>
+    <key>embedOnDemandResourcesAssetPacksInBundle</key>
+    <true/>
 </dict>
 </plist>

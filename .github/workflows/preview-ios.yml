@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [main]
     types: [labeled]
-    paths-ignore: ['**.md', 'Screenshots/**']
+    paths-ignore: ['**.md', 'Screenshots/**', 'fastlane/screenshots/**']
 
 concurrency:
   group: preview-ios-${{ github.event.pull_request.number }}${{ github.event.label.name != 'ready-for-ci' && '-other-label' || '' }}

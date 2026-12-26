@@ -135,6 +135,25 @@ class ReportXCResultTests(unittest.TestCase):
             self.assertIn("Unit Tests (Mac Catalyst): Passed (2/2 passed, 0 failed, 0 skipped in 4.3s)", console)
             self.assertIn("4.10s [Passed] CompletionTests.testSlow()", console)
 
+    def test_parallel_case_split_by_xcodebuild_diagnostics(self):
+        first = "Test case 'SwipeTests.testFast()' passed on 'My Mac (123)' (0.250 seconds)"
+        last = "Test case 'SwipeTests.testSlow()' passed on 'My Mac (124)' (4.100 seconds)"
+        stamp = "2026-12-25 22:07:22.599 xcodebuild[123:456] [MT] IDETestOperationsObserverDebug: "
+        diagnostics = (
+            stamp + "33.313 elapsed -- Testing started completed.\n"
+            + stamp + "0.000 sec, +0.000 sec -- start\n"
+            + stamp + "33.313 sec, +33.313 sec -- end\n\n"
+            "Test session results, code coverage, and logs:\n\t/tmp/Unit Tests.xcresult\n\n"
+            "** TEST EXECUTE SUCCEEDED **\n\n"
+        )
+        expected = MODULE.parse_log_cases(first + "\n" + last)
+        self.assertEqual([case["id"] for case in expected], ["SwipeTests.testFast()", "SwipeTests.testSlow()"])
+        self.assertEqual(MODULE.parse_log_cases(first + "\n" + diagnostics + last), expected)
+        for split in (1, 23, 44, len(last) - 2):
+            with self.subTest(split=split):
+                log = first + "\n" + last[:split] + diagnostics + last[split:]
+                self.assertEqual(MODULE.parse_log_cases(log), expected)
+
     def test_failure_without_xcresult_surfaces_build_errors_from_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             log_path = Path(tmp) / "fail.log"

@@ -90,6 +90,7 @@ expect_error('simulate manual export failure') do
     manual_plist_path = export_args[export_args.index('-exportOptionsPlist') + 1]
     contents = File.read(manual_plist_path)
     assert(contents.include?('<string>release-testing</string>'), 'Manual adhoc plist missing release-testing method')
+    assert(contents.include?('<key>embedOnDemandResourcesAssetPacksInBundle</key>'), 'Manual adhoc plist missing ODR embedding key')
     assert(contents.include?(adhoc_profiles[Delivery::APP]), 'Manual plist missing host profile')
     assert(contents.include?(adhoc_profiles[Delivery::KEYBOARD]), 'Manual plist missing keyboard profile')
     if RUBY_PLATFORM.include?('darwin')
@@ -221,7 +222,51 @@ assert(
   'Deploy workflow should skip archive inside CI only when readiness enables build-archive'
 )
 
+# Skipping CI after a merge is only safe while every shortcut names the passing run.
+readiness_outputs = readiness_job.fetch('outputs')
+%w[merge-queue-run-id archive-run-id].each do |name|
+  assert(readiness_outputs[name] == "${{ steps.merge-queue.outputs.#{name} }}", "readiness must output #{name}")
+end
+assert(
+  deploy_jobs.dig('ci', 'if').include?("needs.readiness.outputs.merge-queue-run-id == ''"),
+  'Deploy CI must run whenever the merge queue has not tested the commit'
+)
+assert(
+  deploy_jobs.dig('build-archive', 'if').include?("needs.readiness.outputs.archive-run-id == ''"),
+  'build-archive must run whenever there is no merge queue archive to reuse'
+)
+ci_guard = "(needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.readiness.outputs.merge-queue-run-id != ''))"
+archive_guard = "(needs.build-archive.result == 'success' || (needs.build-archive.result == 'skipped' && needs.readiness.outputs.archive-run-id != ''))"
+beta_if = beta_job['if'].split.join(' ')
+assert(beta_if.include?(ci_guard), 'TestFlight must require passing CI here or in the merge queue')
+assert(beta_if.include?(archive_guard), 'TestFlight must require an archive')
+assert(deploy_jobs.dig('firebase', 'if').split.join(' ').include?(archive_guard), 'Firebase must require an archive')
+%w[beta firebase].each do |job_id|
+  job = deploy_jobs.fetch(job_id)
+  download = job.fetch('steps').find { |step| step['uses'].to_s.start_with?('actions/download-artifact@') }
+  assert(
+    download.dig('with', 'run-id') == '${{ needs.readiness.outputs.archive-run-id || github.run_id }}' &&
+    job.dig('permissions', 'actions') == 'read',
+    "#{job_id} must be able to download the merge queue archive"
+  )
+  assert(
+    job.fetch('steps').any? { |step| step['run'].to_s.include?('Scripts/set-archive-build-number.py') },
+    "#{job_id} must stamp a build number because the shared archive has none"
+  )
+end
+
+release_job = deploy_jobs.fetch('testflight-release')
+assert(release_job['if'].include?("needs.beta.result == 'success'"), 'Only uploaded builds can be released')
+assert(!release_job.key?('concurrency'), 'Waiting for Apple must not block the next upload')
+assert(upload_step['run'].include?('wait_for_processing:false'), 'The upload lock must not cover Apple processing')
+
 ci_workflow = YAML.safe_load(File.read(File.join(Delivery::ROOT, '.github/workflows/ci.yml')))
+archive_upload = ci_workflow.dig('jobs', 'archive', 'steps').find { |step| step['uses'].to_s.start_with?('actions/upload-artifact@') }
+assert(
+  archive_upload && archive_upload['if'] == "github.event_name == 'merge_group'" &&
+  archive_upload.dig('with', 'name') == deploy_workflow.dig('env', 'ARTIFACT_NAME'),
+  'The merge queue must upload its archive under the name delivery looks for'
+)
 assert(!ci_workflow.key?('concurrency'), 'CI concurrency must be job-scoped so workflow_call serializes main CI')
 ci_on = ci_workflow['on'] || ci_workflow.fetch(true)
 assert(
@@ -307,6 +352,14 @@ Dir.glob(File.join(Delivery::ROOT, 'UITests/*.swift')).sort.each do |path|
   end
 end
 
+# Scripts/store-screenshots.sh runs this class. It has nothing to check in CI, where it skips itself.
+capture_class = 'StoreScreenshots'
+assert(ui_test_classes.delete(capture_class), "Expected #{capture_class} in UITests/")
+assert(
+  File.read(File.join(Delivery::ROOT, "UITests/#{capture_class}.swift")).include?('throw XCTSkip('),
+  "#{capture_class} must skip itself unless Scripts/store-screenshots.sh runs it"
+)
+
 expected_specs = ui_test_classes.sort.map { |klass| "KeyboardUITests/#{klass}" }
 assert(!expected_specs.empty?, 'Expected at least one XCTestCase subclass with test methods in UITests/')
 assert(
@@ -346,6 +399,13 @@ Dir.mktmpdir('keyboard-stamp-archive-') do |dir|
     words = File.read(File.join(Delivery::ROOT, 'Keyboard/English.txt'))
     File.write(File.join(app, 'English.txt'), words)
     File.write(File.join(ext, 'English.txt'), words)
+    %w[es fr de pt it ru ar tr id vi nl pl fa uk sv he el cs ro].each do |lang|
+      pack_dir = File.join(archive, "Products/OnDemandResources/xyz.depollsoft.monkeykeyboard.lang-#{lang}.assetpack")
+      FileUtils.mkdir_p(pack_dir)
+      %W[Words_#{lang}.txt ContextModel_#{lang}.bin Predictor_#{lang}.bin SwipeModel_#{lang}.bin Emoji_#{lang}.txt].each do |res|
+        File.write(File.join(pack_dir, res), 'ok')
+      end
+    end
     privacy = File.read(File.join(Delivery::ROOT, 'Keyboard/PrivacyInfo.xcprivacy'))
     File.write(File.join(app, 'PrivacyInfo.xcprivacy'), privacy)
     File.write(File.join(ext, 'PrivacyInfo.xcprivacy'), privacy)
@@ -375,6 +435,14 @@ Dir.mktmpdir('keyboard-stamp-archive-') do |dir|
           "CFBundleVersion": "100",
           "NSExtension": {"NSExtensionPointIdentifier": "com.apple.keyboard-service"},
       }, fmt=plistlib.FMT_BINARY))
+      odr_tags = {
+          f"lang-{lang}": {"NSAssetPacks": [f"xyz.depollsoft.monkeykeyboard.lang-{lang}.assetpack"]}
+          for lang in ["es", "fr", "de", "pt", "it", "ru", "ar", "tr", "id",
+                       "vi", "nl", "pl", "fa", "uk", "sv", "he", "el", "cs", "ro"]
+      }
+      (app / "OnDemandResources.plist").write_bytes(plistlib.dumps({
+          "NSBundleResourceRequestTags": odr_tags
+      }, fmt=plistlib.FMT_XML))
       (dsym / "Info.plist").write_bytes(plistlib.dumps({
           "CFBundleIdentifier": "com.apple.xcode.dsym.xyz.depollsoft.monkeykeyboard",
           "CFBundleVersion": "100",
@@ -390,6 +458,32 @@ Dir.mktmpdir('keyboard-stamp-archive-') do |dir|
     verify_out, verify_status = Open3.capture2e('python3', File.join(Delivery::ROOT, 'Scripts/verify-archive.py'), archive)
     assert(verify_status.success?, "verify-archive.py failed after stamping #{app_name}: #{verify_out}")
     assert(verify_out.include?('(179765999)'), "verify-archive.py did not see stamped build number: #{verify_out}")
+
+    # Verify dangling/wrong NSAssetPacks references are rejected even when all files exist in other packs.
+    break_script = <<~PY
+      import plistlib, sys
+      from pathlib import Path
+      odr_plist = Path(sys.argv[1]) / f"Products/Applications/{sys.argv[2]}.app/OnDemandResources.plist"
+      data = plistlib.loads(odr_plist.read_bytes())
+      original = data["NSBundleResourceRequestTags"]["lang-es"]["NSAssetPacks"]
+      data["NSBundleResourceRequestTags"]["lang-es"]["NSAssetPacks"] = ["xyz.depollsoft.monkeykeyboard.missing.assetpack"]
+      odr_plist.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
+    PY
+    restore_script = <<~PY
+      import plistlib, sys
+      from pathlib import Path
+      odr_plist = Path(sys.argv[1]) / f"Products/Applications/{sys.argv[2]}.app/OnDemandResources.plist"
+      data = plistlib.loads(odr_plist.read_bytes())
+      data["NSBundleResourceRequestTags"]["lang-es"]["NSAssetPacks"] = ["xyz.depollsoft.monkeykeyboard.lang-es.assetpack"]
+      odr_plist.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
+    PY
+    _, break_status = Open3.capture2e('python3', '-c', break_script, archive, app_name)
+    assert(break_status.success?, 'Failed to mutate ODR manifest for broken-reference test')
+    broken_out, broken_status = Open3.capture2e('python3', File.join(Delivery::ROOT, 'Scripts/verify-archive.py'), archive)
+    assert(!broken_status.success?, 'verify-archive.py must reject dangling NSAssetPacks references')
+    assert(broken_out.include?('missing asset pack'), "Unexpected error for dangling pack ref: #{broken_out}")
+    _, restore_status = Open3.capture2e('python3', '-c', restore_script, archive, app_name)
+    assert(restore_status.success?, 'Failed to restore ODR manifest')
 
     check_script = <<~PY
       import plistlib, sys
@@ -417,3 +511,23 @@ Dir.mktmpdir('keyboard-stamp-archive-') do |dir|
   end
 end
 puts 'Verified archive build-number stamping.'
+
+fastfile = File.read(File.join(Delivery::ROOT, 'fastlane/Fastfile'))
+assert(
+  fastfile.include?('Delivery.with_entitled_archive(archive)'),
+  'export_archive_ipa must stage an archive with embedded target entitlements before -exportArchive'
+)
+assert(
+  fastfile.scan('Delivery.verify_ipa_entitlements!').length >= 2,
+  'Both export_archive_ipa and match_ipa must verify exported IPA entitlements'
+)
+pbxproj = File.read(File.join(Delivery::ROOT, 'MonkeyBoard.xcodeproj/project.pbxproj'))
+assert(
+  pbxproj.scan('CODE_SIGN_ENTITLEMENTS = App/MonkeyBoard.entitlements;').length == 2,
+  'MonkeyBoard Debug and Release must wire App/MonkeyBoard.entitlements'
+)
+assert(
+  pbxproj.scan('CODE_SIGN_ENTITLEMENTS = Extension/KeyboardExtension.entitlements;').length == 2,
+  'KeyboardExtension Debug and Release must wire Extension/KeyboardExtension.entitlements'
+)
+puts 'Verified Keychain entitlement wiring and export verification.'

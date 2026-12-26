@@ -190,6 +190,8 @@ The palette stays neutral and system-led so the single teal accent carries all i
 
 - **Full-width allocation:** Use the entire keyboard width allocated by iOS. In the keyboard extension, keep the root background clear so the system backdrop shows behind keys.
 - **Split Duo geometry:** When `width >= 640` and split mode is enabled, target a 57 pt max column pitch with a 0.5-key home-row stagger, a 64 pt minimum inner gap at >= 720 pt usable width (52 pt on narrower wide screens), and at least 5 pt from the available horizontal edges. Preserve both copies of G and V.
+- **Field layouts:** Letters never move between fields. Only the keys beside Space change: `@` or `/` takes the comma position in email and web address fields, and comma becomes its hold.
+- **Digit pad:** Number fields use four equal columns. On wide displays the pad is 285 pt, matching the right half of the split keys, and one-handed mode can move it left. It never spans the fold, and the empty side ignores taps.
 - **Key height tiers:** Extension content heights are `Short` (226 pt standard / 184 pt compact), `Standard` (255 pt / 208 pt), and `Tall` (322 pt wide / 310 pt narrow / 256 pt compact). Hiding the number row subtracts 34 pt (26 pt compact) and returns that height to the host.
 - **Toolbar & suggestions:** Toolbar is 40 pt tall starting at `y: 0`, flush with the top of the keyboard view and the top of the key grid. On wide displays, Paste, Dictate (in Toolbar mode), Settings, Clipboard history, and Emoji sit on the left, Dismiss sits on the right, and the suggestion bar anchors to the right thumb (up to 340 pt wide). On narrow displays, suggestions fill the space between compact toolbar buttons (32 to 40 pt wide).
 - **Companion app:** Single-screen editor and live embedded keyboard. Horizontal padding is 38 pt when width >= 600 pt and 18 pt on narrower screens. Compact vertical size class hides the hint footer below the editor divider to preserve typing space.
@@ -223,22 +225,26 @@ Tactile, forgiving hit targets that tile every row edge to edge while rendering 
 - **Adaptive state:** `UIGlassEffect(style: .regular)` on iOS 26+ or `UIBlurEffect(style: .systemThinMaterial)` on iOS 18, falling back to Classic solid fills when Reduce Transparency is on.
 - **Highlight & press feedback:** Raises `KeyPopupView` above touched character keys until release, swipe, or hold (skipped for swipe/hold cancellation or when `keyPreview` is off). Highlighted keys without a popup tint to translucent label overlay (14% adaptive) or `systemGray3` (Classic).
 - **Hold alternate & motion:** Holding a letter for the configured delay (default 300 ms; 200 ms Fast, 450 ms Slow) shows a teal badge above the key with a 0.12 s upward lift and scale settle (skipped under Reduce Motion). VoiceOver custom actions expose the same alternates without timed holds.
+- **Hints:** Hints sit in the top trailing corner. A comma hint sits on the main character's baseline instead, because a raised comma reads as an apostrophe.
+- **Digit pad keys:** Digits are the main keys there, so they use regular weight up to 26 pt. Pad keys have even gaps and no press popup.
 - **Action & special keys:** Primary return actions render in `systemBlue` with white label. Paste uses `UIPasteControl` (icon-only, 9 pt toolbar radius or 12 pt inline).
 
 ### PunctuationPickerView (`Keyboard/KeyButton.swift`)
 Multi-row floating grid anchored above the period key on hold, supporting slide-to-select across `(` `)` `/` `-` `:` `;` and `…` `"` `'` `,` `?` `!`.
+- In address and search fields the lower row holds `.edu` `.org` `.com` `.net`, with `.com` preselected. A shorter row shares the full picker width.
 - Selected cell fills with `#006e63` and white semibold 22 pt glyph; unselected cells stay clear with 20 pt label glyph.
 - Entrance animates over 0.13 s ease-out unless Reduce Motion is on.
 
 ### SuggestionBar (`Keyboard/Completions.swift`)
 Up to 3 equal-width slots separated by 0.5 pt vertical `separator` hairlines at 52% row height.
+- Email addresses need about 150 pt each and domains 88 pt, so the bar shows fewer of them. Addresses truncate in the middle to keep the domain visible.
 - Literal typed text appears quoted in slot 0 when active. Pending autocorrection is bold. Selected swipe word or dictation toggle uses `monkey-teal-deep` (light) or `systemMint` (dark).
 
 ### ToolbarActionButton (`Keyboard/KeyboardView.swift`)
 Single-tap icon-only buttons for Keyboard settings (`gearshape`) and Hide keyboard (`keyboard.chevron.compact.down`), using forgiving tracking bounds (`dx: -36, dy: -44`) and `.secondaryLabel` SF Symbols.
 
 ### SwipeTrail (`Keyboard/SwipeInput.swift`)
-Quadratic-smoothed 6 pt rounded stroke in `#05a191` at 78% opacity, rendered at `zPosition = 3`. Fades out over 0.18 s on release unless Reduce Motion is enabled.
+Quadratic-smoothed 6 pt rounded stroke in `#05a191` at 78% opacity, rendered at `zPosition = 3`. Each stretch fades out over 0.6 s behind the finger, and the rest fades over 0.18 s on release. With Reduce Motion the whole path stays solid until release, then clears at once.
 
 ### DictationPanel (`Keyboard/DictationPanel.swift`)
 Hosted directly inside `KeyboardView` without switching apps.

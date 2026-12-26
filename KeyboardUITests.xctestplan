@@ -1,0 +1,29 @@
+{
+  "configurations": [
+    {
+      "id": "48D5DF23-CDB0-49CD-934D-1770C6F5417B",
+      "name": "Keyboard",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "storeKitConfiguration": {
+      "identifier": "Tests/MonkeyBoard.storekit"
+    },
+    "targetForVariableExpansion": {
+      "containerPath": "container:MonkeyBoard.xcodeproj",
+      "identifier": "1D298F994AB4EE30E88715ED",
+      "name": "MonkeyBoard"
+    }
+  },
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MonkeyBoard.xcodeproj",
+        "identifier": "B9C9A6F076DA8CAB6F049926",
+        "name": "KeyboardUITests"
+      }
+    }
+  ],
+  "version": 1
+}

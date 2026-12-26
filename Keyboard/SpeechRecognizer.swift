@@ -20,7 +20,7 @@ enum SpeechCaptureError: LocalizedError, Equatable, Sendable {
         case .speechPermissionDenied:
             "Speech recognition is turned off. Allow Speech Recognition for MonkeyBoard in Settings."
         case .recognizerUnavailable:
-            "On-device speech recognition isn't ready yet for this language."
+            "On-device speech recognition isn't ready yet for this language. Check Dictation Languages in iOS Settings."
         case .audioCaptureRestricted:
             "The microphone is unavailable. Check microphone access and try again."
         case .failed(let message):
@@ -65,9 +65,14 @@ struct SpeechTranscriptUpdate: Equatable, Sendable {
 protocol SpeechCaptureEngine: AnyObject {
     var onUpdate: ((SpeechTranscriptUpdate) -> Void)? { get set }
     var onError: ((SpeechCaptureError) -> Void)? { get set }
+    func setLocale(_ locale: Locale)
     func start(input: SpeechInput) async throws
     func finish() async -> String
     func cancel()
+}
+
+extension SpeechCaptureEngine {
+    func setLocale(_ locale: Locale) {}
 }
 
 enum SpeechInput {
@@ -135,7 +140,7 @@ final class OnDeviceSpeechEngine: SpeechCaptureEngine {
     var onUpdate: ((SpeechTranscriptUpdate) -> Void)?
     var onError: ((SpeechCaptureError) -> Void)?
 
-    private let locale: Locale
+    private var locale: Locale
     private var audioEngine: AVAudioEngine?
     private var isListening = false
     private var keyboardMicrophone: KeyboardMicrophone?
@@ -156,6 +161,14 @@ final class OnDeviceSpeechEngine: SpeechCaptureEngine {
 
     init(locale: Locale = Locale(identifier: "en_US")) {
         self.locale = locale
+    }
+
+    func setLocale(_ locale: Locale) {
+        guard self.locale != locale else { return }
+        self.locale = locale
+        if sfRecognizer != nil {
+            sfRecognizer = nil
+        }
     }
 
     func start(input: SpeechInput) async throws {
@@ -369,8 +382,11 @@ final class OnDeviceSpeechEngine: SpeechCaptureEngine {
 
     @available(iOS 26.0, *)
     private func prepareModernTranscriber(generation: UInt64) async {
-        let targetLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale)
-            ?? Locale(identifier: "en_US")
+        // Never silently fall back to English if DictationTranscriber doesn't support
+        // the active keyboard language; fall through to SFSpeechRecognizer for that locale.
+        guard let targetLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale) else {
+            return
+        }
         guard captureGeneration == generation else { return }
 
         let transcriber = DictationTranscriber(
@@ -431,8 +447,35 @@ final class OnDeviceSpeechEngine: SpeechCaptureEngine {
 
     // MARK: - SFSpeechRecognizer Fallback (iOS 18+ and before DictationTranscriber asset install)
 
+    nonisolated static func resolveSFSpeechLocale(
+        for requested: Locale,
+        supported: Set<Locale> = SFSpeechRecognizer.supportedLocales()
+    ) -> Locale? {
+        let normalizedRequested = requested.identifier.replacingOccurrences(of: "_", with: "-").lowercased()
+        if let exact = supported.first(where: {
+            $0.identifier.replacingOccurrences(of: "_", with: "-").lowercased() == normalizedRequested
+        }) {
+            return exact
+        }
+        let targetCode = normalizedRequested.split(separator: "-").first.map(String.init) ?? normalizedRequested
+        let aliases: Set<String> = switch targetCode {
+        case "he", "iw": ["he", "iw"]
+        case "id", "in": ["id", "in"]
+        default: [targetCode]
+        }
+        return supported
+            .filter { candidate in
+                let code = candidate.identifier.replacingOccurrences(of: "_", with: "-").lowercased()
+                    .split(separator: "-").first.map(String.init) ?? ""
+                return aliases.contains(code)
+            }
+            .sorted { $0.identifier < $1.identifier }
+            .first
+    }
+
     private func startLegacySFSpeechRecognizer(generation: UInt64) throws {
-        guard let recognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(),
+        let resolvedLocale = Self.resolveSFSpeechLocale(for: locale) ?? locale
+        guard let recognizer = SFSpeechRecognizer(locale: resolvedLocale),
               recognizer.isAvailable,
               recognizer.supportsOnDeviceRecognition else {
             throw SpeechCaptureError.recognizerUnavailable

@@ -3,7 +3,7 @@ name: Deploy TestFlight
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'Screenshots/**']
+    paths-ignore: ['**.md', 'Screenshots/**', 'fastlane/screenshots/**']
   workflow_dispatch:
     inputs:
       target:
@@ -16,12 +16,18 @@ on:
 permissions:
   contents: read
 
+env:
+  ARTIFACT_NAME: ios-unsigned-${{ github.sha }}.tar.gz
+
 jobs:
   ci:
     name: CI
     needs: readiness
+    # The merge queue already ran these checks on this exact commit. Run them
+    # here only for commits that reached main another way.
     if: >-
       !cancelled() &&
+      needs.readiness.outputs.merge-queue-run-id == '' &&
       (needs.readiness.result == 'success' || needs.readiness.result == 'skipped') &&
       (github.event_name != 'workflow_dispatch' || inputs.target != 'firebase')
     uses: ./.github/workflows/ci.yml
@@ -40,9 +46,12 @@ jobs:
       group: deploy-monkeyboard-build-number
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
+      merge-queue-run-id: ${{ steps.merge-queue.outputs.merge-queue-run-id }}
+      archive-run-id: ${{ steps.merge-queue.outputs.archive-run-id }}
       mode: ${{ steps.check.outputs.mode }}
       build-number: ${{ steps.check.outputs.build-number }}
       run-testflight: ${{ steps.check.outputs.run-testflight }}
@@ -50,6 +59,14 @@ jobs:
       pr-number: ${{ steps.pr-metadata.outputs.pr-number }}
       pr-title: ${{ steps.pr-metadata.outputs.pr-title }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find passing merge queue run
+        id: merge-queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 Scripts/find-merge-queue-run.py
       - name: Resolve associated PR metadata
         id: pr-metadata
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -157,12 +174,10 @@ jobs:
     needs: readiness
     if: >-
       github.ref == 'refs/heads/main' &&
+      needs.readiness.outputs.archive-run-id == '' &&
       (needs.readiness.outputs.run-testflight == 'true' || needs.readiness.outputs.run-firebase == 'true')
     runs-on: xcode-27
     timeout-minutes: 30
-    outputs:
-      build-name: ${{ steps.archive.outputs.build-name }}
-      artifact-name: ${{ steps.archive.outputs.artifact-name }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
@@ -171,46 +186,41 @@ jobs:
           persist-credentials: false
 
       - name: Build and verify unsigned archive
-        id: archive
-        env:
-          BUILD_NUMBER: ${{ needs.readiness.outputs.build-number }}
         run: |
           set -euo pipefail
-          ARCHIVE_PATH="$RUNNER_TEMP/MonkeyBoard.xcarchive"
-          xcodebuild \
-            -project MonkeyBoard.xcodeproj \
-            -scheme MonkeyBoard \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$ARCHIVE_PATH" \
-            "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" \
-            DEVELOPMENT_TEAM=43AWMS3YJX \
-            CODE_SIGNING_ALLOWED=NO \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            -quiet \
-            archive
-          python3 Scripts/verify-archive.py "$ARCHIVE_PATH"
-          BUILD_NAME="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE_PATH/Info.plist")"
-          ARTIFACT_NAME="ios-unsigned-main-${BUILD_NAME}-${BUILD_NUMBER}-${GITHUB_SHA}.tar.gz"
+          Scripts/ci.sh --archive --archive-path "$RUNNER_TEMP/MonkeyBoard.xcarchive"
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/$ARTIFACT_NAME" MonkeyBoard.xcarchive
-          echo "build-name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
-          echo "artifact-name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
-          echo "artifact-path=$RUNNER_TEMP/$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload shared unsigned archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.archive.outputs.artifact-name }}
-          path: ${{ steps.archive.outputs.artifact-path }}
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/${{ env.ARTIFACT_NAME }}
           archive: false
+          overwrite: true
           retention-days: 3
 
   beta:
     name: Sign and deliver to TestFlight
     needs: [ci, readiness, build-archive]
-    if: github.ref == 'refs/heads/main' && needs.readiness.outputs.run-testflight == 'true'
+    # Either dependency may be skipped, but only when the merge queue run
+    # already covers it.
+    if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      needs.readiness.outputs.run-testflight == 'true' &&
+      (needs.ci.result == 'success' ||
+        (needs.ci.result == 'skipped' && needs.readiness.outputs.merge-queue-run-id != '')) &&
+      (needs.build-archive.result == 'success' ||
+        (needs.build-archive.result == 'skipped' && needs.readiness.outputs.archive-run-id != ''))
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      build-name: ${{ steps.build-number.outputs.build-name }}
+      build-number: ${{ steps.build-number.outputs.build-number }}
     environment: iOS / TestFlight
     concurrency:
       group: testflight-monkeyboard
@@ -230,11 +240,11 @@ jobs:
       - name: Download shared unsigned archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.build-archive.outputs.artifact-name }}
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.readiness.outputs.archive-run-id || github.run_id }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: ${{ runner.temp }}/main-artifact
       - name: Extract shared unsigned archive
-        env:
-          ARTIFACT_NAME: ${{ needs.build-archive.outputs.artifact-name }}
         run: |
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/main-unpacked"
@@ -256,14 +266,9 @@ jobs:
           python3 Scripts/set-archive-build-number.py \
             "$RUNNER_TEMP/main-unpacked/MonkeyBoard.xcarchive" \
             "$BUILD_NUMBER"
+          BUILD_NAME="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$RUNNER_TEMP/main-unpacked/MonkeyBoard.xcarchive/Info.plist")"
           echo "build-number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
-      - name: Fetch PR commits
-        if: needs.readiness.outputs.pr-number != ''
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ needs.readiness.outputs.pr-number }}
-        run: python3 Scripts/fetch-pr-commits.py
+          echo "build-name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
       - name: Sign and upload internal beta
         env:
           IOS_SIGNING_MODE: ${{ needs.readiness.outputs.mode }}
@@ -273,11 +278,51 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
+          MB_BUILD_NUMBER: ${{ steps.build-number.outputs.build-number }}
+        run: |
+          set -euo pipefail
+          bundle exec fastlane ios beta \
+            archive_path:"$RUNNER_TEMP/main-unpacked/MonkeyBoard.xcarchive" \
+            wait_for_processing:false
+          echo "Uploaded build $MB_BUILD_NUMBER from $GITHUB_SHA to TestFlight." >> "$GITHUB_STEP_SUMMARY"
+
+  # Apple takes 3 to 17 minutes to process an upload. Wait on Linux, outside
+  # the upload lock, so the next merge can upload and no Mac runner sits idle.
+  testflight-release:
+    name: Release processed build to internal testers
+    needs: [readiness, beta]
+    if: ${{ !cancelled() && needs.beta.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: iOS / TestFlight
+    env:
+      FASTLANE_OPT_OUT: '1'
+      FASTLANE_SKIP_UPDATE_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+      - name: Fetch PR commits
+        if: needs.readiness.outputs.pr-number != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.readiness.outputs.pr-number }}
+        run: python3 Scripts/fetch-pr-commits.py
+      - name: Add release notes and distribute
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
           MB_PR_NUMBER: ${{ needs.readiness.outputs.pr-number }}
           MB_PR_TITLE: ${{ needs.readiness.outputs.pr-title }}
           MB_BRANCH_NAME: main
-          MB_BUILD_NAME: ${{ needs.build-archive.outputs.build-name }}
-          MB_BUILD_NUMBER: ${{ steps.build-number.outputs.build-number }}
+          MB_BUILD_NAME: ${{ needs.beta.outputs.build-name }}
+          MB_BUILD_NUMBER: ${{ needs.beta.outputs.build-number }}
           MB_SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -286,16 +331,23 @@ jobs:
             MB_LAST_COMMIT="$(printf '%.7s %s' "$MB_SOURCE_SHA" "$COMMIT_SUBJECT")"
             export MB_LAST_COMMIT
           fi
-          bundle exec fastlane ios beta \
-            archive_path:"$RUNNER_TEMP/main-unpacked/MonkeyBoard.xcarchive"
-          echo "Uploaded build $MB_BUILD_NUMBER from $GITHUB_SHA to TestFlight." >> "$GITHUB_STEP_SUMMARY"
+          bundle exec fastlane ios release_beta
+          echo "Released build $MB_BUILD_NUMBER to internal testers." >> "$GITHUB_STEP_SUMMARY"
 
   firebase:
     name: Sign and deliver to Firebase App Distribution
     needs: [readiness, build-archive]
-    if: github.ref == 'refs/heads/main' && needs.readiness.outputs.run-firebase == 'true'
+    if: >-
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      needs.readiness.outputs.run-firebase == 'true' &&
+      (needs.build-archive.result == 'success' ||
+        (needs.build-archive.result == 'skipped' && needs.readiness.outputs.archive-run-id != ''))
     runs-on: xcode-27
     timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
     environment: iOS / Firebase App Distribution
     concurrency:
       group: ios-profile-maintenance
@@ -315,16 +367,26 @@ jobs:
       - name: Download shared unsigned archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ needs.build-archive.outputs.artifact-name }}
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.readiness.outputs.archive-run-id || github.run_id }}
+          name: ${{ env.ARTIFACT_NAME }}
           path: ${{ runner.temp }}/main-artifact
       - name: Extract shared unsigned archive
-        env:
-          ARTIFACT_NAME: ${{ needs.build-archive.outputs.artifact-name }}
         run: |
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/main-unpacked"
           mkdir -p "$RUNNER_TEMP/main-unpacked"
           tar -C "$RUNNER_TEMP/main-unpacked" -xzf "$RUNNER_TEMP/main-artifact/$ARTIFACT_NAME"
+      - name: Stamp Firebase build number
+        id: build-number
+        env:
+          BUILD_NUMBER: ${{ needs.readiness.outputs.build-number }}
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="$RUNNER_TEMP/main-unpacked/MonkeyBoard.xcarchive"
+          python3 Scripts/set-archive-build-number.py "$ARCHIVE_PATH" "$BUILD_NUMBER"
+          BUILD_NAME="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$ARCHIVE_PATH/Info.plist")"
+          echo "build-name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
       - name: Fetch PR commits
         if: needs.readiness.outputs.pr-number != ''
         continue-on-error: true
@@ -350,7 +412,7 @@ jobs:
           MB_PR_NUMBER: ${{ needs.readiness.outputs.pr-number }}
           MB_PR_TITLE: ${{ needs.readiness.outputs.pr-title }}
           MB_BRANCH_NAME: main
-          MB_BUILD_NAME: ${{ needs.build-archive.outputs.build-name }}
+          MB_BUILD_NAME: ${{ steps.build-number.outputs.build-name }}
           MB_BUILD_NUMBER: ${{ needs.readiness.outputs.build-number }}
           MB_SOURCE_SHA: ${{ github.sha }}
         run: |

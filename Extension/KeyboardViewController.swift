@@ -1,14 +1,52 @@
 import UIKit
 
 final class KeyboardViewController: UIInputViewController, KeyboardHost {
-    private lazy var keyboard = KeyboardView()
+    private lazy var keyboard = KeyboardView(frame: .zero, userDictionary: .shared, phraseLearning: .shared)
     private var height: NSLayoutConstraint?
+    private var keyboardTop: NSLayoutConstraint?
     private var hasAppeared = false
+    private var sizedDocumentID: UUID?
+    private var remeasureOffset: CGFloat = 0
+    private var remeasureTask: Task<Void, Never>?
+    // Milliseconds between height changes after the keyboard becomes visible.
+    // They land 0.1, 1, 3 and 7 seconds in. An even count ends on the exact
+    // height. Keep the list short: MonkeySSH reloads its keyboard after each
+    // change and limits how often it does so.
+    var remeasureDelays = [100, 900, 2000, 4000]
+    private var access: ProAccess?
+    private var expirationTask: Task<Void, Never>?
+
+    var hasProAccess: Bool { access?.isActive(at: .now) == true }
+
+    // StoreKit runs only in the containing app. Refresh on entry, when opening
+    // Pro-gated tools, and at the signed expiration date, never on keystroke or
+    // pasteboard hot paths.
+    func refreshProAccess() {
+        expirationTask?.cancel()
+        expirationTask = nil
+        let previouslyEnabled = access != nil
+        access = SharedProAccess.read().flatMap { $0.isActive(at: .now) ? $0 : nil }
+        if previouslyEnabled != (access != nil) {
+            keyboard.proAccessDidChange()
+        }
+        guard let expiration = access?.expiration else { return }
+        expirationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let remaining = expiration.timeIntervalSinceNow
+                if remaining <= 0 { break }
+                try? await Task.sleep(for: .seconds(remaining + 0.05))
+            }
+            guard !Task.isCancelled else { return }
+            self?.refreshProAccess()
+        }
+    }
+
     private var applyingEdit = false
     private var cachedConversation: (docID: UUID?, snapshot: ConversationSnapshot?)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        access = SharedProAccess.read().flatMap { $0.isActive(at: .now) ? $0 : nil }
         keyboard.host = self
         NotificationCenter.default.addObserver(
             self, selector: #selector(hostWillResignActive),
@@ -18,41 +56,57 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
             self, selector: #selector(hostDidBecomeActive),
             name: .NSExtensionHostDidBecomeActive, object: nil
         )
-        // Keep the system material continuous beyond the extension's bounds.
-        keyboard.backgroundColor = .clear
+        AppThemeOverrideNotifier.startObserving()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(themeOverrideDidChange),
+            name: .appThemeOverrideDidChange, object: nil
+        )
+        // iOS skips fully transparent parts of the remote keyboard before hitTest
+        // runs. Cover the entire input view, including toolbar gaps and the split,
+        // with one alpha step so the system material still shows through.
+        view.backgroundColor = UIColor(white: 0.5, alpha: 1.0 / 255)
         hasDictationKey = false
+        // The system supplies the remote view's width and outer keyboard margins.
+        inputView?.allowsSelfSizing = true
         keyboard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(keyboard)
-        let heightConstraint = view.heightAnchor.constraint(equalToConstant: 255)
+        let heightConstraint = view.heightAnchor.constraint(equalToConstant: targetHeight(keyboard.preferences))
         heightConstraint.priority = UILayoutPriority(999)
         height = heightConstraint
+        preferredContentSize.height = heightConstraint.constant
+        let topConstraint = keyboard.topAnchor.constraint(equalTo: view.topAnchor)
+        keyboardTop = topConstraint
         NSLayoutConstraint.activate([
             heightConstraint,
             keyboard.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             keyboard.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            keyboard.topAnchor.constraint(equalTo: view.topAnchor),
+            topConstraint,
             keyboard.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        keyboard.startEditing()
-        applyKeyboardSize(keyboard.preferences)
+        refreshProAccess()
         updateAppearance()
+        keyboard.startEditing()
+        refreshInputSize(for: documentIdentifier)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
+        remeasureInHost()
         keyboard.showsGlobe = needsInputModeSwitchKey
         keyboard.setClipboardActive(true)
     }
 
     @objc private func hostDidBecomeActive() {
         guard viewIfLoaded?.window != nil else { return }
-        applyKeyboardSize(keyboard.preferences)
+        refreshProAccess()
         updateAppearance()
+        keyboard.reloadPreferences()
+        refreshInputSize(for: documentIdentifier)
         keyboard.setClipboardActive(true)
         keyboard.setNeedsLayout()
     }
@@ -60,15 +114,30 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     @objc private func hostWillResignActive() {
         cachedConversation = nil
         keyboard.setClipboardActive(false)
+        keyboard.cancelActiveTouches()
         keyboard.cancelDictation()
         keyboard.releaseTransientMemory()
+        expirationTask?.cancel()
+        expirationTask = nil
+        AppThemeOverrideStore.shared.suspendExpirationTimer()
+    }
+
+    @objc private func themeOverrideDidChange() {
+        guard viewIfLoaded?.window != nil else { return }
+        keyboard.reloadPreferences()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+        remeasureTask?.cancel()
+        remeasureTask = nil
         cachedConversation = nil
         keyboard.setClipboardActive(false)
+        keyboard.cancelActiveTouches()
         keyboard.cancelDictation()
         keyboard.releaseTransientMemory()
+        expirationTask?.cancel()
+        expirationTask = nil
+        AppThemeOverrideStore.shared.suspendExpirationTimer()
         super.viewWillDisappear(animated)
     }
 
@@ -81,24 +150,74 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         applyKeyboardSize(keyboard.preferences)
+        // Leave the remeasuring pixels above the keyboard. Resizing it would
+        // discard a swipe in progress and rebuild the swipe decoder.
+        let surplus = view.bounds.height - (targetHeight(keyboard.preferences) - remeasureOffset)
+        let padding = surplus > 0 && surplus <= 1 ? surplus : 0
+        if keyboardTop?.constant != padding {
+            keyboardTop?.constant = padding
+        }
         if hasAppeared {
             keyboard.showsGlobe = needsInputModeSwitchKey
         }
     }
 
-    func applyKeyboardSize(_ preferences: KeyboardPreferences) {
-        guard let height else { return }
-        let target = KeyboardLayout.preferredHeight(
+    private func refreshInputSize(for documentID: UUID?) {
+        sizedDocumentID = documentID
+        applyKeyboardSize(keyboard.preferences)
+        if hasAppeared {
+            remeasureInHost()
+        }
+    }
+
+    // After a keyboard or field switch the host app can hide Apple's prediction
+    // bar but keep its 44 points reserved, leaving a blank band above our view.
+    // The host only rebuilds that layout when our height really changes:
+    // invalidating an unchanged size never leaves this process. Nothing here
+    // reveals the band, so alternate between one extra pixel and the exact
+    // height for the first seconds. The later changes catch a slow handoff, such
+    // as the one after this keyboard is updated.
+    private func remeasureInHost() {
+        remeasureTask?.cancel()
+        let pixel = 1 / max(1, traitCollection.displayScale)
+        // An interrupted pass may have left us one pixel tall already.
+        let grown = remeasureOffset == pixel ? 2 * pixel : pixel
+        remeasureTask = Task { [weak self] in
+            guard let delays = self?.remeasureDelays else { return }
+            for (index, delay) in delays.enumerated() {
+                let offset = index == 0 ? grown : index.isMultiple(of: 2) ? pixel : 0
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self else { return }
+                remeasureOffset = offset
+                applyKeyboardSize(keyboard.preferences)
+            }
+        }
+    }
+
+    private func targetHeight(_ preferences: KeyboardPreferences) -> CGFloat {
+        KeyboardLayout.preferredHeight(
             width: view.bounds.width, compactHeight: traitCollection.verticalSizeClass == .compact,
             height: preferences.height, numberRow: preferences.numbers
-        )
+        ) + remeasureOffset
+    }
+
+    func applyKeyboardSize(_ preferences: KeyboardPreferences) {
+        guard let height else { return }
+        let target = targetHeight(preferences)
         if height.constant != target {
             height.constant = target
+        }
+        if preferredContentSize.height != target {
+            preferredContentSize.height = target
         }
     }
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
-        if cachedConversation?.docID != documentIdentifier {
+        let documentID = documentIdentifier
+        if sizedDocumentID != documentID {
+            refreshInputSize(for: documentID)
+        }
+        if cachedConversation?.docID != documentID {
             cachedConversation = nil
         }
         updateAppearance()
@@ -120,11 +239,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     #endif
 
     private func updateAppearance() {
+        let style: UIUserInterfaceStyle
         switch textDocumentProxy.keyboardAppearance {
-        case .dark: keyboard.overrideUserInterfaceStyle = .dark
-        case .light: keyboard.overrideUserInterfaceStyle = .light
-        default: keyboard.overrideUserInterfaceStyle = .unspecified
+        case .dark: style = .dark
+        case .light: style = .light
+        default: style = .unspecified
         }
+        guard keyboard.overrideUserInterfaceStyle != style else { return }
+        keyboard.overrideUserInterfaceStyle = style
+        keyboard.updateTraitsIfNeeded()
+        keyboard.applyTheme()
     }
 
     var documentIdentifier: UUID? {
@@ -152,6 +276,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     }
     var returnType: UIReturnKeyType { textDocumentProxy.returnKeyType ?? .default }
     var keyboardType: UIKeyboardType { textDocumentProxy.keyboardType ?? .default }
+    var contentType: UITextContentType? { textDocumentProxy.textContentType ?? nil }
     var isSensitiveField: Bool {
         if textDocumentProxy.isSecureTextEntry == true { return true }
         guard let contentType = textDocumentProxy.textContentType else { return false }
@@ -288,8 +413,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
     }
 
+    static func isAllowedURL(_ url: URL) -> Bool {
+        // App Review guideline 4.4.1: a keyboard may open Settings but no other app.
+        url.absoluteString == UIApplication.openSettingsURLString
+    }
+
     func openURL(_ url: URL) -> Bool {
-        guard url.absoluteString == UIApplication.openSettingsURLString else { return false }
+        guard Self.isAllowedURL(url) else { return false }
         // UIScene and UIApplication share an Objective-C selector but take different options types.
         guard let scene = viewIfLoaded?.window?.windowScene else { return false }
         scene.open(url, options: nil, completionHandler: nil)

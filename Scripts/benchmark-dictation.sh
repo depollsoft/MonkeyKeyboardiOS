@@ -10,29 +10,19 @@ if [[ "${1:-}" == --revision ]]; then
 fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/monkeyboard-dictation.XXXXXX")"
-cleanup() {
-    rm -f -- "$work/benchmark" "$work/DictationCleaner.swift" "$work/DictationSpacing.swift" \
-        "$work/DictationRepairs.swift" "$work/DictationEdits.swift" "$work/DictationPromptContext.swift"
-    rmdir "$work"
-}
-trap cleanup EXIT
+trap 'rm -rf "$work"' EXIT
 
-sources=()
-for file in DictationCleaner DictationSpacing DictationRepairs DictationEdits DictationPromptContext; do
-    if [[ -n "$revision" ]]; then
-        # DictationEdits and DictationPromptContext were added after the original cleaner shipped.
-        if [[ "$file" == DictationEdits || "$file" == DictationPromptContext ]] && ! git cat-file -e "$revision:Keyboard/$file.swift" 2>/dev/null; then
-            continue
-        fi
-        git show "$revision:Keyboard/$file.swift" > "$work/$file.swift"
-        sources+=("$work/$file.swift")
-    else
-        sources+=("Keyboard/$file.swift")
-    fi
-done
+# The cleaner now uses the language and swipe lexicon, which depend on the
+# rest of the keyboard. Keep the harness and fixtures from the checkout.
+if [[ -n "$revision" ]]; then
+    git archive "$revision" 'Keyboard/*.swift' | tar -xf - -C "$work"
+    sources=("$work"/Keyboard/*.swift)
+else
+    sources=(Keyboard/*.swift)
+fi
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
-swiftc -O -swift-version 6 -sdk "$sdk" -target "$(uname -m)-apple-ios18.0-macabi" \
+swiftc -O -j 6 -swift-version 6 -sdk "$sdk" -target "$(uname -m)-apple-ios18.0-macabi" \
     -F "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/include" \
     "${sources[@]}" Scripts/benchmark-dictation.swift -o "$work/benchmark"
 

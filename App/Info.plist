@@ -2,6 +2,29 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>xyz.depollsoft.monkeykeyboard.refresh-pro</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>xyz.depollsoft.monkeykeyboard</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>monkeyboard</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSContactsUsageDescription</key>
+	<string>MonkeyBoard suggests email addresses from your contacts while you type in email fields. Contacts never leave your device.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>MonkeyBoard uses the microphone for on-device voice dictation. Audio never leaves your device.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

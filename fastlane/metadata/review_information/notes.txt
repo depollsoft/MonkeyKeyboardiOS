@@ -1,0 +1,7 @@
+No MonkeyBoard account or sign-in is required. The app opens to a practice editor with the same keyboard as the extension. All tools can be tried here without purchasing.
+
+To test the extension, open Settings > General > Keyboard > Keyboards > Add New Keyboard and choose MonkeyBoard. In Notes, hold the globe and select MonkeyBoard. Try typing, swiping and holding M for a question mark with Allow Full Access off. Please use a regular text field, since iOS replaces third-party keyboards in secure fields.
+
+For dictation, select Set Up > Enable Dictation in the app and allow microphone and speech recognition access. Enable Allow Full Access for MonkeyBoard in Keyboard settings. In Notes, tap the microphone, wait for “Listening on device,” speak, then tap Insert or Cancel. The keyboard uses a local WebKit microphone view for audio capture and on-device speech recognition. The keyboard makes no network requests. Raw dictation is free.
+
+For purchases, tap Pro beside Set Up in MonkeyBoard. Monthly, Annual and Lifetime unlock the same features in the installed keyboard. With Full Access enabled, switch back to MonkeyBoard in Notes and tap the gear to choose a color theme, hold Paste to opt in to clipboard history, or use Clean for voice edits. Prompt and Rewrite require Apple Intelligence on a supported device running iOS 26 or later. Restore Purchases is on the Pro screen. The practice editor stays unlocked regardless of purchase state.

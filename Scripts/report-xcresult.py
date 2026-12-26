@@ -15,6 +15,14 @@ TEST_CASE_RE = re.compile(
     r"Test [Cc]ase '-\[([^\]]+)\]' (passed|failed|skipped)(?: on '[^']*')? \(([0-9.]+) seconds\)\.?"
     r"|Test [Cc]ase '([^']+)' (passed|failed|skipped)(?: on '[^']*')? \(([0-9.]+) seconds\)\.?"
 )
+# Catalyst's buffered stdout can be interrupted mid-case by xcodebuild's
+# stderr summary when the streams are combined. Only rejoin a complete case.
+OBSERVER_SUMMARY_RE = re.compile(
+    r"(?m)^(T.*?)\d{4}-\d\d-\d\d [\d:.]+ xcodebuild\[\d+:\d+\] \[MT\] IDETestOperationsObserverDebug:.*\n"
+    r"(?:[^\n]*IDETestOperationsObserverDebug:[^\n]*\n)*"
+    r"\nTest session results, code coverage, and logs:\n[^\n]*\.xcresult\n\n"
+    r"\*\* TEST EXECUTE SUCCEEDED \*\*\n\n([^\n]*)"
+)
 ERROR_LINE_RE = re.compile(
     r"(?:: error: |xcodebuild: error:|Testing failed:|Failing tests:|\*\* TEST .*FAILED \*\*|\*\* BUILD FAILED \*\*)"
 )
@@ -45,6 +53,11 @@ def run_xcresulttool(subcommand: str, bundle_path: Path) -> dict:
 
 
 def parse_log_cases(log_text: str) -> list[dict]:
+    def rejoin(match: re.Match) -> str:
+        line = match[1] + match[2]
+        return line if TEST_CASE_RE.fullmatch(line) else match[0]
+
+    log_text = OBSERVER_SUMMARY_RE.sub(rejoin, log_text)
     by_id: dict[str, dict] = {}
     for line in log_text.splitlines():
         match = TEST_CASE_RE.search(line)

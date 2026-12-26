@@ -2,6 +2,7 @@
 
 require 'fileutils'
 require_relative 'delivery'
+require_relative 'store_previews'
 require_relative 'match_git_persistence'
 require_relative 'release_notes'
 
@@ -104,19 +105,23 @@ platform :ios do
     output = File.join(Delivery::ROOT, 'build', match_type)
     FileUtils.rm_rf(output)
 
-    if Delivery.signing_mode == 'match'
-      profiles = sync_match_profiles(match_type: match_type, readonly: match_readonly)
-      Delivery.with_manual_export(archive, output, profiles, match_type: match_type) do |arguments|
-        sh(*arguments)
-      end
-    else
-      Delivery.with_cloud_export(archive, output, lane_context[SharedValues::APP_STORE_CONNECT_API_KEY],
-                                 match_type: match_type) do |arguments|
-        sh(*arguments)
+    Delivery.with_entitled_archive(archive) do |staged_archive|
+      if Delivery.signing_mode == 'match'
+        profiles = sync_match_profiles(match_type: match_type, readonly: match_readonly)
+        Delivery.with_manual_export(staged_archive, output, profiles, match_type: match_type) do |arguments|
+          sh(*arguments)
+        end
+      else
+        Delivery.with_cloud_export(staged_archive, output, lane_context[SharedValues::APP_STORE_CONNECT_API_KEY],
+                                   match_type: match_type) do |arguments|
+          sh(*arguments)
+        end
       end
     end
 
-    File.join(output, "#{app_name}.ipa")
+    ipa = File.join(output, "#{app_name}.ipa")
+    Delivery.verify_ipa_entitlements!(ipa)
+    ipa
   end
 
   private_lane :match_ipa do |options|
@@ -125,7 +130,7 @@ platform :ios do
     match_type = Delivery.match_type(options[:match_type] || 'appstore')
     match_readonly = options.key?(:match_readonly) ? options[:match_readonly] : true
     profiles = sync_match_profiles(match_type: match_type, readonly: match_readonly)
-    build_app(
+    ipa = build_app(
       project: 'MonkeyBoard.xcodeproj',
       scheme: 'MonkeyBoard',
       configuration: 'Release',
@@ -143,6 +148,8 @@ platform :ios do
         manageAppVersionAndBuildNumber: false
       }
     )
+    Delivery.verify_ipa_entitlements!(ipa)
+    ipa
   end
 
   private_lane :cloud_ipa do |options|
@@ -150,6 +157,27 @@ platform :ios do
     match_type = Delivery.match_type(options[:match_type] || 'appstore')
     build_unsigned_archive(archive: archive, number: options.fetch(:number))
     export_archive_ipa(archive: archive, match_type: match_type)
+  end
+
+  desc 'Check or sync the two en-US App Store previews for the selected iOS build'
+  lane :sync_previews do |options|
+    apply = options.fetch(:apply, false)
+    UI.user_error!('apply must be true or false') unless [true, false].include?(apply)
+    sh('python3', File.join(Delivery::ROOT, 'Scripts/render-store-previews.py'), '--check', 'iphone', 'ipad')
+
+    # The local release operator can supply a .p8 path without exporting key material.
+    path = ENV['APP_STORE_CONNECT_API_KEY_PATH'].to_s
+    key = if path.empty?
+            credentials(match: false)
+          else
+            app_store_connect_api_key(
+              key_id: ENV.fetch('APP_STORE_CONNECT_API_KEY_ID'),
+              issuer_id: ENV.fetch('APP_STORE_CONNECT_API_ISSUER_ID'),
+              key_filepath: File.expand_path(path, Delivery::ROOT)
+            )
+          end
+    apple = StorePreviews::Apple.new(Spaceship::ConnectAPI::Token.create(**key))
+    StorePreviews.new(apple, version: options[:version], build: options[:build]).sync(apply: apply)
   end
 
   desc 'Sign the app and extension and upload an internal TestFlight build'
@@ -172,12 +200,34 @@ platform :ios do
           end
 
     UI.user_error!('Xcode did not export the iOS package') unless ipa && File.file?(ipa)
+    if options[:wait_for_processing].to_s == 'false'
+      # Omit the changelog: pilot waits for the build to appear if it has one.
+      # The release_beta lane adds it once Apple has processed the build.
+      pilot(api_key: key, app_identifier: Delivery::APP, ipa: ipa, skip_waiting_for_build_processing: true)
+    else
+      pilot(
+        api_key: key,
+        app_identifier: Delivery::APP,
+        ipa: ipa,
+        changelog: ReleaseNotes.testflight,
+        skip_waiting_for_build_processing: false,
+        skip_submission: false,
+        distribute_external: false,
+        uses_non_exempt_encryption: false
+      )
+    end
+  end
+
+  desc 'Wait for an uploaded build to finish processing, then add its notes and release it to internal testers'
+  lane :release_beta do
     pilot(
-      api_key: key,
+      api_key: credentials(match: false),
       app_identifier: Delivery::APP,
-      ipa: ipa,
+      app_platform: 'ios',
+      app_version: ENV.fetch('MB_BUILD_NAME'),
+      build_number: ENV.fetch('MB_BUILD_NUMBER'),
+      distribute_only: true,
       changelog: ReleaseNotes.testflight,
-      skip_waiting_for_build_processing: false,
       skip_submission: false,
       distribute_external: false,
       uses_non_exempt_encryption: false

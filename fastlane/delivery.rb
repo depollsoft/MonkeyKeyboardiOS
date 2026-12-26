@@ -116,7 +116,8 @@ module Delivery
   end
 
   def self.manual_export_plist(profiles, match_type: 'appstore')
-    method = EXPORT_OPTIONS_METHODS.fetch(self.match_type(match_type))
+    resolved_type = self.match_type(match_type)
+    method = EXPORT_OPTIONS_METHODS.fetch(resolved_type)
     IDENTIFIERS.each_key do |identifier|
       raise "Match returned no profile for #{identifier}" if profiles[identifier].to_s.empty?
     end
@@ -124,6 +125,12 @@ module Delivery
     profile_entries = IDENTIFIERS.keys.map do |identifier|
       "        <key>#{CGI.escapeHTML(identifier)}</key>\n        <string>#{CGI.escapeHTML(profiles.fetch(identifier))}</string>"
     end.join("\n")
+
+    embed_odr = if resolved_type == 'adhoc'
+                  "\n    <key>embedOnDemandResourcesAssetPacksInBundle</key>\n    <true/>"
+                else
+                  ''
+                end
 
     <<~PLIST
       <?xml version="1.0" encoding="UTF-8"?>
@@ -139,7 +146,7 @@ module Delivery
           <key>teamID</key>
           <string>#{CGI.escapeHTML(TEAM_ID)}</string>
           <key>manageAppVersionAndBuildNumber</key>
-          <false/>
+          <false/>#{embed_odr}
           <key>provisioningProfiles</key>
           <dict>
       #{profile_entries}
@@ -160,6 +167,30 @@ module Delivery
         '-exportOptionsPlist', path
       ]
     end
+  end
+
+  # Stage a copy of an unsigned archive with expanded target entitlements
+  # embedded so xcodebuild -exportArchive preserves keychain-access-groups
+  # when re-signing with distribution profiles, without mutating the source.
+  def self.with_entitled_archive(archive)
+    script = File.join(ROOT, 'Scripts/archive-entitlements.py')
+    Dir.mktmpdir('keyboard-entitled-archive-') do |directory|
+      staged = File.join(directory, File.basename(archive))
+      unless system('ditto', archive, staged)
+        raise "Failed to copy archive #{archive} for entitlement staging"
+      end
+      unless system('python3', script, 'embed', staged, '--team-id', TEAM_ID)
+        raise "Failed to embed entitlements into staged archive #{staged}"
+      end
+      yield staged
+    end
+  end
+
+  def self.verify_ipa_entitlements!(ipa)
+    script = File.join(ROOT, 'Scripts/archive-entitlements.py')
+    return if system('python3', script, 'verify-ipa', ipa, '--team-id', TEAM_ID)
+
+    raise "Exported IPA #{ipa} failed shared Keychain entitlement verification"
   end
 
   # Pass distinct profile names through the target-specific Release settings.

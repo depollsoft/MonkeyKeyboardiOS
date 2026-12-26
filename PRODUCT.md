@@ -16,7 +16,7 @@ Keep iOS typing familiar while making punctuation, numbers, clipboard text and v
 
 ## Operating context
 
-The supplied references show the iPhone Duo split keyboard and a Pixel 11 Pro with a number row and corner symbols. Keep the positions of the 26 letter alternates consistent, including the repeated G and V keys. Keep comma and period on the letters layer. Use Toolbar by default and preserve the option to change it. Swipe typing must work across the gap, including repeated letters and both copies of G and V.
+The supplied references show the iPhone Duo split keyboard and a Pixel 11 Pro with a number row and corner symbols. Keep the positions of the 26 letter alternates consistent, including the repeated G and V keys. Keep comma and period on the letters layer, except in email and web address fields, where comma moves to a hold on `@` or `/`. Use Toolbar by default and preserve the option to change it. Swipe typing must work across the gap, including repeated letters and both copies of G and V.
 
 ## Constraints
 

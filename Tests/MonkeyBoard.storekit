@@ -1,0 +1,94 @@
+{
+  "identifier": "758C7090-6194-4CC3-B044-3C50DD737BE1",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "24.99",
+      "familyShareable": false,
+      "internalID": "6850289430",
+      "localizations": [
+        {
+          "description": "Voice edits, themes and clipboard history.",
+          "displayName": "MonkeyBoard Pro (Lifetime)",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "xyz.depollsoft.monkeykeyboard.pro.lifetime",
+      "referenceName": "MonkeyBoard Pro (Lifetime)",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_askToBuyEnabled": false,
+    "_failTransactionsEnabled": false,
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [
+    {
+      "id": "22735584",
+      "localizations": [
+        {
+          "locale": "en_US",
+          "description": "MonkeyBoard Pro",
+          "displayName": "MonkeyBoard Pro"
+        }
+      ],
+      "name": "MonkeyBoard Pro",
+      "subscriptions": [
+        {
+          "displayPrice": "0.99",
+          "familyShareable": false,
+          "internalID": "6850289268",
+          "localizations": [
+            {
+              "description": "Use voice edits, smart cleanup and clipboard history.",
+              "displayName": "MonkeyBoard Pro (Monthly)",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "xyz.depollsoft.monkeykeyboard.pro.monthly",
+          "referenceName": "MonkeyBoard Pro (Monthly)",
+          "type": "RecurringSubscription",
+          "adHocOffers": [],
+          "codeOffers": [],
+          "groupNumber": 1,
+          "introductoryOffer": null,
+          "recurringSubscriptionPeriod": "P1M",
+          "subscriptionGroupID": "22735584"
+        },
+        {
+          "displayPrice": "7.99",
+          "familyShareable": false,
+          "internalID": "6850289399",
+          "localizations": [
+            {
+              "description": "Use voice edits, smart cleanup and clipboard history.",
+              "displayName": "MonkeyBoard Pro (Annual)",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "xyz.depollsoft.monkeykeyboard.pro.annual",
+          "referenceName": "MonkeyBoard Pro (Annual)",
+          "type": "RecurringSubscription",
+          "adHocOffers": [],
+          "codeOffers": [],
+          "groupNumber": 1,
+          "introductoryOffer": {
+            "internalID": "B7C01693",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P7D"
+          },
+          "recurringSubscriptionPeriod": "P1Y",
+          "subscriptionGroupID": "22735584"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

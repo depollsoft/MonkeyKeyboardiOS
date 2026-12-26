@@ -168,14 +168,18 @@ final class UserDictionary {
         return trimmed
     }
 
-    func contains(_ word: String) -> Bool {
-        let key = word.replacingOccurrences(of: "’", with: "'").lowercased()
-        return lowerToWord[key] != nil
+    func contains(_ word: String, language: KeyboardLanguage = .english) -> Bool {
+        canonicalWord(for: word, language: language) != nil
     }
 
-    func canonicalWord(for word: String) -> String? {
-        let key = word.replacingOccurrences(of: "’", with: "'").lowercased()
-        return lowerToWord[key]
+    func canonicalWord(for word: String, language: KeyboardLanguage = .english) -> String? {
+        let cleaned = word.replacingOccurrences(of: "’", with: "'")
+        if let direct = lowerToWord[cleaned.lowercased()] {
+            return direct
+        }
+        guard language.usesTurkishCase else { return nil }
+        let target = language.lowercased(cleaned)
+        return words.first { language.lowercased($0) == target }
     }
 
     @discardableResult
@@ -237,13 +241,13 @@ final class UserDictionary {
         }
     }
 
-    func completions(forPrefix prefix: String, limit: Int = 3) -> [String] {
+    func completions(forPrefix prefix: String, language: KeyboardLanguage = .english, limit: Int = 3) -> [String] {
         guard limit > 0 else { return [] }
-        let clean = prefix.replacingOccurrences(of: "’", with: "'").lowercased()
+        let clean = language.lowercased(prefix.replacingOccurrences(of: "’", with: "'"))
         guard !clean.isEmpty else { return [] }
         var matches = [String]()
         for word in words {
-            let lower = word.lowercased()
+            let lower = language.lowercased(word)
             if lower.hasPrefix(clean) && lower != clean {
                 matches.append(word)
             }
@@ -347,6 +351,20 @@ final class UserDictionary {
         lowerToWord = map
         swipeBuckets = buckets
         version &+= 1
+    }
+
+    func swipeBuckets(for language: KeyboardLanguage) -> [Int: [SwipeLexicon.Entry]] {
+        if language == .english { return swipeBuckets }
+        let alphabet = language.alphabet
+        let alphaCount = alphabet.count
+        var buckets = [Int: [SwipeLexicon.Entry]]()
+        for word in words {
+            let keys = alphabet.swipeKeys(for: word)
+            guard keys.count >= 2, let start = keys.first, let end = keys.last else { continue }
+            let bucket = Int(start) * alphaCount + Int(end)
+            buckets[bucket, default: []].append(SwipeLexicon.Entry(word: word, keys: keys, prior: 0.25))
+        }
+        return buckets
     }
 
     private static func swipeEntry(for word: String) -> (bucket: Int, entry: SwipeLexicon.Entry)? {

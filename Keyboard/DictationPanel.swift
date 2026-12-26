@@ -20,11 +20,25 @@ final class DictationPanel: UIView {
 
     private(set) var mode: DictationCleanupMode
     private(set) var preset: PromptContextPreset = .auto
+    private(set) var language: KeyboardLanguage
     private var previewRegister: PromptRegister = .text
     private var isEditingSelection = false
     private var showingPresetPicker = false
     private var currentErrorAction: DictationController.ErrorAction?
     private var lastState: DictationController.State = .starting
+    private var appearance: KeyboardAppearance = .defaultAdaptive
+
+    private var accentColor: UIColor { appearance.palette?.accent ?? Self.tealAccent }
+    private var onAccentColor: UIColor {
+        appearance.palette?.onAccent ?? UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(white: 0.08, alpha: 1) : .white
+        }
+    }
+    private var primaryInkColor: UIColor { appearance.palette?.panelCardText ?? .label }
+    private var secondaryInkColor: UIColor { appearance.palette?.panelCardSecondaryText ?? .secondaryLabel }
+    private var pillSecondaryInkColor: UIColor { appearance.palette?.panelPillSecondaryText ?? .secondaryLabel }
+    private var cardAccentColor: UIColor { appearance.palette?.panelCardAccent ?? Self.tealAccent }
+    private var pillFillColor: UIColor { appearance.palette?.panelPillFill ?? .tertiarySystemFill }
 
     private let contentStack = UIStackView()
     private let topRow = UIStackView()
@@ -48,12 +62,14 @@ final class DictationPanel: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let primaryButton = UIButton(type: .system)
 
-    init(mode: DictationCleanupMode) {
-        self.mode = mode
+    init(mode: DictationCleanupMode, hasProAccess: Bool = true, language: KeyboardLanguage = .english) {
+        self.mode = hasProAccess ? mode : .verbatim
+        self.language = language
         super.init(frame: .zero)
         accessibilityIdentifier = "dictation.panel"
         accessibilityViewIsModal = true
         setupViews()
+        updateProAccess(hasProAccess)
         syncModeControl()
         apply(state: .starting)
     }
@@ -63,6 +79,40 @@ final class DictationPanel: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func applyAppearance(_ appearance: KeyboardAppearance) {
+        self.appearance = appearance
+        let palette = appearance.palette
+        let accent = accentColor
+        tintColor = accent
+        var cancelConfig = cancelButton.configuration ?? .plain()
+        cancelConfig.baseForegroundColor = palette?.toolbarIcon ?? .secondaryLabel
+        cancelButton.configuration = cancelConfig
+        modeControl.tintColor = accent
+        if let palette {
+            modeControl.backgroundColor = palette.panelPillFill
+            modeControl.selectedSegmentTintColor = palette.panelCard
+        } else {
+            modeControl.backgroundColor = nil
+            modeControl.selectedSegmentTintColor = nil
+        }
+        modeControl.setTitleTextAttributes([
+            .foregroundColor: cardAccentColor,
+            .font: UIFont.systemFont(ofSize: 13, weight: .semibold)
+        ], for: .selected)
+        modeControl.setTitleTextAttributes([
+            .foregroundColor: pillSecondaryInkColor,
+            .font: UIFont.systemFont(ofSize: 13, weight: .medium)
+        ], for: .normal)
+        transcriptCard.backgroundColor = palette?.panelCard ?? Self.cardBackground
+        statusLabel.textColor = secondaryInkColor
+        placeholderLabel.textColor = secondaryInkColor
+        waveform.tintColor = accent
+        spinner.color = accent
+        refreshContextChip()
+        displayedTranscript = nil
+        apply(state: lastState)
+    }
 
     private func setupViews() {
         contentStack.axis = .vertical
@@ -285,6 +335,10 @@ final class DictationPanel: UIView {
         ])
     }
 
+    func updateProAccess(_ enabled: Bool) {
+        modeControl.isHidden = !enabled
+    }
+
     func updateMode(_ newMode: DictationCleanupMode) {
         guard mode != newMode else { return }
         mode = newMode
@@ -339,9 +393,9 @@ final class DictationPanel: UIView {
         var config = UIButton.Configuration.filled()
         config.cornerStyle = .capsule
         config.baseBackgroundColor = isManual
-            ? Self.tealAccent.withAlphaComponent(0.18)
-            : UIColor.tertiarySystemFill
-        config.baseForegroundColor = isManual ? Self.tealAccent : .secondaryLabel
+            ? accentColor.withAlphaComponent(0.18)
+            : pillFillColor
+        config.baseForegroundColor = isManual ? cardAccentColor : pillSecondaryInkColor
         config.image = UIImage(
             systemName: "chevron.down",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
@@ -366,10 +420,8 @@ final class DictationPanel: UIView {
             let selected = item == preset
             var config = UIButton.Configuration.filled()
             config.cornerStyle = .capsule
-            config.baseBackgroundColor = selected ? Self.tealAccent : UIColor.tertiarySystemFill
-            config.baseForegroundColor = selected
-                ? UIColor { traits in traits.userInterfaceStyle == .dark ? UIColor(white: 0.08, alpha: 1) : .white }
-                : .secondaryLabel
+            config.baseBackgroundColor = selected ? accentColor : pillFillColor
+            config.baseForegroundColor = selected ? onAccentColor : pillSecondaryInkColor
             config.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)
             var attrs = AttributeContainer()
             attrs.font = UIFont.systemFont(ofSize: 12, weight: selected ? .semibold : .medium)
@@ -399,10 +451,11 @@ final class DictationPanel: UIView {
     }
 
     private func listeningStatusText() -> String {
+        let suffix = language == .english ? "" : " · \(language.nativeName)"
         if mode == .prompt {
-            return isEditingSelection ? "Editing selection" : "Listening for prompt"
+            return (isEditingSelection ? "Editing selection" : "Listening for prompt") + suffix
         }
-        return "Listening on device"
+        return "Listening on device" + suffix
     }
 
     private func refreshModeDependentCopy() {
@@ -456,7 +509,7 @@ final class DictationPanel: UIView {
 
         case .starting:
             statusLabel.text = "Starting on-device mic…"
-            statusDot.backgroundColor = Self.tealAccent
+            statusDot.backgroundColor = cardAccentColor
             statusDot.isHidden = false
             startPulse()
             displayedTranscript = nil
@@ -482,7 +535,7 @@ final class DictationPanel: UIView {
             }
             displayedTranscript = update
             statusLabel.text = listeningStatusText()
-            statusDot.backgroundColor = Self.tealAccent
+            statusDot.backgroundColor = cardAccentColor
             statusDot.isHidden = false
             startPulse()
             spinner.stopAnimating()
@@ -502,7 +555,7 @@ final class DictationPanel: UIView {
 
         case let .cleaning(raw):
             statusLabel.text = mode == .smart ? "Cleaning up…" : "Finishing…"
-            statusDot.backgroundColor = Self.tealAccent
+            statusDot.backgroundColor = cardAccentColor
             statusDot.isHidden = false
             stopPulse()
             waveform.isHidden = true
@@ -519,7 +572,7 @@ final class DictationPanel: UIView {
 
         case let .generating(prompt, draft):
             statusLabel.text = isEditingSelection ? "Rewriting selection…" : "Writing on device…"
-            statusDot.backgroundColor = Self.tealAccent
+            statusDot.backgroundColor = cardAccentColor
             statusDot.isHidden = false
             startPulse()
             waveform.isHidden = true
@@ -529,7 +582,7 @@ final class DictationPanel: UIView {
             let visibleText = hasDraft ? draft : DictationSpacing.normalize(prompt)
             placeholderLabel.text = "Writing with on-device model…"
             placeholderLabel.isHidden = !visibleText.isEmpty
-            displayTranscript(visibleText, color: hasDraft ? .label : .secondaryLabel)
+            displayTranscript(visibleText, color: hasDraft ? primaryInkColor : secondaryInkColor)
             configurePrimaryButton(
                 title: "Writing…",
                 symbol: "sparkles",
@@ -539,7 +592,7 @@ final class DictationPanel: UIView {
 
         case let .error(title, message, action):
             statusLabel.text = title
-            statusDot.backgroundColor = .systemOrange
+            statusDot.backgroundColor = appearance.palette?.errorDot ?? .systemOrange
             statusDot.isHidden = false
             stopPulse()
             spinner.stopAnimating()
@@ -563,10 +616,8 @@ final class DictationPanel: UIView {
     private func configurePrimaryButton(title: String, symbol: String, enabled: Bool, prominent: Bool) {
         var config = prominent ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
         config.cornerStyle = .capsule
-        config.baseBackgroundColor = Self.tealAccent
-        config.baseForegroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(white: 0.08, alpha: 1) : .white
-        }
+        config.baseBackgroundColor = accentColor
+        config.baseForegroundColor = onAccentColor
         config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
         config.imagePadding = 6
         config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
@@ -578,16 +629,17 @@ final class DictationPanel: UIView {
         primaryButton.accessibilityLabel = title
     }
 
-    private func displayTranscript(_ text: String, finalized: String? = nil, color: UIColor = .label) {
+    private func displayTranscript(_ text: String, finalized: String? = nil, color: UIColor? = nil) {
+        let resolvedColor = color ?? primaryInkColor
         let result = NSMutableAttributedString(
             string: text,
-            attributes: [.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: color]
+            attributes: [.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: resolvedColor]
         )
         if let finalized {
             // Measure the stable prefix. Spacing inside a tentative suffix can
             // depend on a URL or a quote that started in an earlier segment.
             let start = min(result.length, DictationSpacing.normalize(finalized).utf16.count)
-            result.addAttribute(.foregroundColor, value: UIColor.secondaryLabel,
+            result.addAttribute(.foregroundColor, value: secondaryInkColor,
                                 range: NSRange(location: start, length: result.length - start))
         }
         transcriptView.attributedText = result

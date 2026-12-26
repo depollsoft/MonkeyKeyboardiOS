@@ -41,27 +41,9 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
-      <MacroExpansion>
-         <BuildableReference
-            BuildableIdentifier = "primary"
-            BlueprintIdentifier = "1D298F994AB4EE30E88715ED"
-            BuildableName = "MonkeyBoard.app"
-            BlueprintName = "MonkeyBoard"
-            ReferencedContainer = "container:MonkeyBoard.xcodeproj">
-         </BuildableReference>
-      </MacroExpansion>
-      <Testables>
-         <TestableReference
-            skipped = "NO">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B9C9A6F076DA8CAB6F049926"
-               BuildableName = "KeyboardUITests.xctest"
-               BlueprintName = "KeyboardUITests"
-               ReferencedContainer = "container:MonkeyBoard.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
-      </Testables>
+      <TestPlans>
+         <TestPlanReference reference = "container:KeyboardUITests.xctestplan" default = "YES"/>
+      </TestPlans>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -83,6 +65,9 @@
             ReferencedContainer = "container:MonkeyBoard.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <StoreKitConfigurationFileReference
+         identifier = "../../Tests/MonkeyBoard.storekit">
+      </StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"

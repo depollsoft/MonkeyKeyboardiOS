@@ -1,4 +1,5 @@
 import XCTest
+import StoreKitTest
 
 @MainActor
 private func waitFor(_ element: XCUIElement, timeout: TimeInterval = 4) -> Bool {
@@ -45,7 +46,9 @@ private final class KeyboardDriver {
     let app: XCUIApplication
     let editor: XCUIElement
     private var frames = [String: CGRect]()
-    private lazy var origin = app.coordinate(withNormalizedOffset: .zero)
+    // On the unfolded Duo the application still reports portrait coordinates.
+    // The main window uses the same display coordinates as the key frame probe.
+    private lazy var origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
 
     init(app: XCUIApplication) {
         self.app = app
@@ -100,36 +103,6 @@ private final class KeyboardDriver {
         frames.removeAll(keepingCapacity: true)
     }
 
-    func waitForKeyboardReady(
-        key: String = "a",
-        timeout: TimeInterval = 8,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        invalidateFrames()
-        let deadline = Date().addingTimeInterval(timeout)
-        let clipboard = app.buttons["key.clipboard"]
-        let targetID = key.hasPrefix("key.") ? key : "key." + key
-        let targetKey = app.keys[targetID].firstMatch
-        if !(clipboard.exists && clipboard.isHittable && targetKey.exists && targetKey.isHittable) {
-            let hittable = NSPredicate(format: "exists == true AND hittable == true")
-            let ready = [
-                XCTNSPredicateExpectation(predicate: hittable, object: clipboard),
-                XCTNSPredicateExpectation(predicate: hittable, object: targetKey)
-            ]
-            XCTAssertEqual(
-                XCTWaiter.wait(for: ready, timeout: max(0.5, deadline.timeIntervalSinceNow)),
-                .completed,
-                "Keyboard did not become hittable (clipboard exists=\(clipboard.exists) hittable=\(clipboard.isHittable), \(targetID) exists=\(targetKey.exists) hittable=\(targetKey.isHittable))",
-                file: file,
-                line: line
-            )
-        }
-        let refreshed = refreshFrames(timeout: max(1, deadline.timeIntervalSinceNow), file: file, line: line)
-        XCTAssertNotNil(refreshed["key.clipboard"], "Missing refreshed frame for key.clipboard", file: file, line: line)
-        XCTAssertNotNil(refreshed[targetID], "Missing refreshed frame for \(targetID)", file: file, line: line)
-    }
-
     func frame(for id: String, file: StaticString = #filePath, line: UInt = #line) -> CGRect {
         let fullID = (id.hasPrefix("key.") || id == "pasteText" || id.hasPrefix("completion.")) ? id : "key." + id
         if let cached = frames[fullID] { return cached }
@@ -162,6 +135,18 @@ private final class KeyboardDriver {
         line: UInt = #line
     ) {
         coordinate(for: id, offset: offset, file: file, line: line).tap()
+    }
+
+    // A sheet or keyboard dismissal detaches the input view. Tap the live key
+    // after it returns and discard the old coordinates for subsequent gestures.
+    func tapAfterReattachment(_ key: String, file: StaticString = #filePath, line: UInt = #line) {
+        invalidateFrames()
+        let target = app.keys["key.\(key)"].firstMatch
+        guard target.wait(for: \.isHittable, toEqual: true, timeout: 8) else {
+            XCTFail("Keyboard did not reattach for \(key)", file: file, line: line)
+            return
+        }
+        target.tap()
     }
 
     func typeKeys(_ keys: [String], file: StaticString = #filePath, line: UInt = #line) {
@@ -234,14 +219,24 @@ private final class KeyboardDriver {
 }
 
 @MainActor
-final class KeyboardCoreUITests: XCTestCase {
-    private func makeDriver(waitForLexicon: Bool = false) -> KeyboardDriver {
+private extension XCTestCase {
+    func makeDriver(waitForLexicon: Bool = false) -> KeyboardDriver {
         let app = SharedAppSession.launchOrReset()
         let driver = KeyboardDriver(app: app)
         driver.refreshFrames(waitForLexicon: waitForLexicon)
         return driver
     }
 
+    func capturePanel(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
+
+@MainActor
+final class KeyboardCoreUITests: XCTestCase {
     func testTapsHoldsAndEditing() {
         let kb = makeDriver()
         let app = kb.app
@@ -341,6 +336,58 @@ final class KeyboardCoreUITests: XCTestCase {
         kb.assertEditor("A cup of coffee. I have to pay ")
     }
 
+    func testDroppedFirstLetterAndContextualEnding() {
+        let kb = makeDriver(waitForLexicon: true)
+        kb.typeWord("see you omo")
+        let tomorrow = kb.app.buttons["Insert tomorrow"]
+        XCTAssertTrue(waitFor(tomorrow))
+        tomorrow.tap()
+        kb.assertEditor("See you tomorrow ")
+        kb.typeKeys([".", "space"])
+        kb.typeWord("i was signin ")
+        kb.assertEditor("See you tomorrow. I was signing ")
+        kb.tapKey("delete")
+        kb.assertEditor("See you tomorrow. I was signin")
+    }
+
+    func testShortWordAtTheEdgeAndCenterOfAKey() {
+        let kb = makeDriver(waitForLexicon: true)
+        kb.typeWord("i want t")
+        kb.tapKey("p", offset: CGVector(dx: 0.06, dy: 0.5))
+        kb.tapKey("space")
+        kb.assertEditor("I want to ")
+        kb.typeWord("go")
+        kb.typeKeys([".", "space"])
+        kb.typeWord("i want tp ")
+        kb.assertEditor("I want to go. I want tp ")
+    }
+
+    func testDoubleSlipCorrectionAndUndo() {
+        let kb = makeDriver(waitForLexicon: true)
+        kb.typeWord("i made a misatkee")
+        let correction = kb.app.buttons["Insert mistake"]
+        XCTAssertTrue(waitFor(correction))
+        kb.tapKey("space")
+        kb.assertEditor("I made a mistake ")
+        kb.tapKey("delete")
+        kb.assertEditor("I made a misatkee")
+        kb.tapKey("space")
+        kb.assertEditor("I made a misatkee ")
+    }
+
+    func testNearMissTapsCorrectOnSpace() {
+        let kb = makeDriver(waitForLexicon: true)
+        kb.typeWord("i know th")
+        // Land on the side of U nearest I, but clearly within U.
+        kb.tapKey("u", offset: CGVector(dx: 0.8, dy: 0.5))
+        kb.tapKey("s")
+        XCTAssertTrue(waitFor(kb.app.buttons["Insert this"]))
+        kb.tapKey("space")
+        kb.assertEditor("I know this ")
+        kb.tapKey("delete")
+        kb.assertEditor("I know thus")
+    }
+
     func testCompleteThenPunctuate() {
         let kb = makeDriver(waitForLexicon: true)
         let app = kb.app
@@ -353,6 +400,79 @@ final class KeyboardCoreUITests: XCTestCase {
         kb.assertEditor("Hello ")
         kb.holdKey("n", duration: 0.5)
         kb.assertEditor("Hello!")
+    }
+
+    private func switchToSystemKeyboard(in app: XCUIApplication) {
+        let inline = app.keys["key.next keyboard"].firstMatch
+        let globe = inline.exists ? inline : app.buttons["Use system keyboard"]
+        // During rotation the switch can move from the dock to the header.
+        XCTAssertTrue(globe.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        globe.tap()
+    }
+
+    func testPlaygroundSwitchRemainsReachableInLandscape() {
+        let kb = makeDriver()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original == .unknown ? .portrait : original }
+        device.orientation = .landscapeLeft
+        switchToSystemKeyboard(in: kb.app)
+        let back = kb.app.buttons["Back to playground"]
+        XCTAssertTrue(waitFor(back))
+        XCTAssertTrue(kb.app.buttons["openPro"].isHittable)
+        back.tap()
+        XCTAssertTrue(waitFor(kb.app.keys["key.q"].firstMatch))
+    }
+
+    func testPlaygroundGlobePreservesTextAndRestoresPracticeKeyboard() {
+        let kb = makeDriver()
+        let app = kb.app
+        let initial = kb.frame(for: "q")
+        kb.tapKey("q")
+        switchToSystemKeyboard(in: app)
+        let back = app.buttons["Back to playground"]
+        XCTAssertTrue(waitFor(back))
+        kb.assertEditor("Q")
+
+        // On a simulator with MonkeyBoard selected, exercise the actual remote
+        // view. The top of the button is transparent, above the painted icon.
+        let emoji = app.buttons["key.emoji"]
+        if emoji.waitForExistence(timeout: 3) {
+            let start = emoji.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
+            let end = start.withOffset(CGVector(dx: 90, dy: 0))
+            start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            let expand = app.buttons["key.oneHanded.expand"]
+            XCTAssertTrue(waitFor(expand))
+            expand.tap()
+        }
+        back.tap()
+        kb.invalidateFrames()
+        XCTAssertEqual(kb.frame(for: "q").minY, initial.minY, accuracy: 1)
+        kb.tapKey("q")
+        kb.assertEditor("Qq")
+    }
+
+    func testPlaygroundHeightChangesResizeTheLiveKeyboard() {
+        let kb = makeDriver()
+        let app = kb.app
+        let standard = kb.frame(for: "q")
+        let bottom = kb.frame(for: "space").maxY
+
+        for height in ["Short", "Tall", "Standard"] {
+            app.buttons["Keyboard settings"].tap()
+            app.buttons[height].tap()
+            app.buttons["Done"].tap()
+            kb.invalidateFrames()
+            let q = kb.frame(for: "q")
+            switch height {
+            case "Short": XCTAssertGreaterThan(q.minY, standard.minY + 10)
+            case "Tall": XCTAssertLessThan(q.minY, standard.minY - 10)
+            default: XCTAssertEqual(q.minY, standard.minY, accuracy: 1)
+            }
+            XCTAssertEqual(kb.frame(for: "space").maxY, bottom, accuracy: 1)
+            kb.tapKey("q")
+        }
+        kb.assertEditor("Qqq")
     }
 
     func testSwipeAlternativesAndDelete() {
@@ -368,9 +488,16 @@ final class KeyboardCoreUITests: XCTestCase {
         kb.swipe(from: "h", to: "i")
         kb.assertEditor("Too hi")
         kb.tapKey("delete")
-        kb.assertEditor("Too")
+        kb.assertEditor("Too ")
+        kb.tapKey("delete")
         kb.holdKey("n", duration: 0.5)
         kb.assertEditor("Too!")
+
+        // Swiping finishes the word tapped before it.
+        app.buttons["Clear"].tap()
+        kb.typeKeys(["n", "o", "w", "space", "i"])
+        kb.swipe(from: "h", to: "i")
+        kb.assertEditor("Now I hi")
     }
 
     func testSwipeStartingBetweenKeys() {
@@ -406,7 +533,7 @@ final class KeyboardCoreUITests: XCTestCase {
 
         // 7. Tapping the Delete breathing gap still deletes (deferred backspace preserves tap forgiveness).
         kb.tapKey("delete", offset: CGVector(dx: 0.06, dy: 0.5))
-        kb.assertEditor("My")
+        kb.assertEditor("My ")
     }
 
     func testConsecutiveBackToBackSwipes() {
@@ -424,23 +551,6 @@ final class KeyboardCoreUITests: XCTestCase {
         kb.assertEditor("To by we my")
         kb.swipe(from: "h", to: "i")
         kb.assertEditor("To by we my hi")
-    }
-}
-
-@MainActor
-final class KeyboardFeaturesUITests: XCTestCase {
-    private func makeDriver(waitForLexicon: Bool = false) -> KeyboardDriver {
-        let app = SharedAppSession.launchOrReset()
-        let driver = KeyboardDriver(app: app)
-        driver.refreshFrames(waitForLexicon: waitForLexicon)
-        return driver
-    }
-
-    private func capturePanel(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
     }
 
     func testEmojiSearchVariantsAndRecents() {
@@ -500,23 +610,182 @@ final class KeyboardFeaturesUITests: XCTestCase {
         kb.assertEditor("😀🚀🚀a")
     }
 
+    func testPhraseLearningStartsOnAndCanBeDisabled() {
+        let kb = makeDriver(waitForLexicon: true)
+        let app = kb.app
+        for _ in 0..<2 {
+            kb.typeWord("red moon.")
+            kb.assertEditor("Red moon.")
+            app.buttons["Clear"].tap()
+        }
+        kb.typeWord("red ")
+        let moon = app.buttons.matching(NSPredicate(format: "label == 'Insert moon'")).firstMatch
+        XCTAssertTrue(waitFor(moon))
+        moon.tap()
+        kb.assertEditor("Red moon ")
+        app.buttons["Keyboard settings"].tap()
+        app.buttons["Typing"].tap()
+        let toggle = app.switches["Learn phrases"]
+        XCTAssertTrue(waitFor(toggle))
+        XCTAssertEqual(toggle.value as? String, "1")
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.buttons["Done"].tap()
+    }
+}
+
+@MainActor
+final class KeyboardFeaturesUITests: XCTestCase {
+    private func makeStoreSession() throws -> SKTestSession {
+        SharedAppSession.app?.terminate()
+        SharedAppSession.app = nil
+        let session = try SKTestSession(configurationFileNamed: "MonkeyBoard")
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        return session
+    }
+
+    func testProAndSetupFitAtLargestAccessibilitySize() {
+        let app = XCUIApplication()
+        app.launchArguments = SharedAppSession.defaultLaunchArguments + [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let pro = app.buttons["openPro"]
+        XCTAssertTrue(waitFor(pro, timeout: 12))
+        let setup = app.buttons["Set Up"]
+        capturePanel("Large text header")
+        for button in [pro, setup] {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame), button.label)
+        }
+        XCTAssertLessThanOrEqual(pro.frame.maxX, setup.frame.minX)
+    }
+
+    private func launchField(_ type: UIKeyboardType) -> KeyboardDriver {
+        SharedAppSession.app?.terminate()
+        SharedAppSession.app = nil
+        let app = XCUIApplication()
+        app.launchArguments = SharedAppSession.defaultLaunchArguments + ["-uiTestKeyboardType", "\(type.rawValue)"]
+        app.launch()
+        let driver = KeyboardDriver(app: app)
+        driver.refreshFrames()
+        return driver
+    }
+
+    func testEmailAndNumberFieldsGetTheirOwnKeys() {
+        let email = launchField(.emailAddress)
+        email.typeKeys(["z", "e", "d", "@", "g"])
+        email.tapKey("completion.0")
+        email.assertEditor("zed@gmail.com")
+        email.app.buttons["Clear"].tap()
+        email.typeKeys(["a", "@", "b"])
+        email.holdKey(".")
+        email.assertEditor("a@b.com")
+        email.app.terminate()
+
+        let number = launchField(.numberPad)
+        capturePanel("Number pad")
+        number.typeKeys(["4", "2", "0", "delete", "7"])
+        number.assertEditor("427")
+        number.app.terminate()
+    }
+
+    func testProAnnualTrialAndRestore() throws {
+        let session = try makeStoreSession()
+        defer { session.clearTransactions() }
+        let app = makeDriver().app
+        app.buttons["openPro"].tap()
+        XCTAssertTrue(waitFor(app.buttons["pro.annual"], timeout: 12))
+        app.buttons["pro.purchase"].tap()
+        XCTAssertTrue(waitFor(app.buttons["Manage Subscription"], timeout: 10))
+        XCTAssertTrue(app.buttons["Manage Subscription"].isHittable)
+        XCTAssertTrue(session.allTransactions().contains { $0.productIdentifier.hasSuffix(".annual") })
+        app.buttons["pro.restore"].tap()
+        XCTAssertTrue(waitFor(app.staticTexts["pro.message"], timeout: 10))
+        XCTAssertEqual(app.staticTexts["pro.message"].label, "Purchases restored.")
+        app.buttons["pro.done"].tap()
+    }
+
+    func testProPurchasesExpirationAndRefund() throws {
+        let session = try makeStoreSession()
+        session.timeRate = .oneRenewalEveryTenSeconds
+        defer {
+            session.clearTransactions()
+            SharedAppSession.app?.terminate()
+            SharedAppSession.app = nil
+        }
+        let app = makeDriver().app
+        app.buttons["openPro"].tap()
+        XCTAssertTrue(waitFor(app.buttons["pro.monthly"]))
+        app.buttons["pro.monthly"].tap()
+        app.buttons["pro.purchase"].tap()
+        XCTAssertTrue(waitFor(app.buttons["Manage Subscription"], timeout: 10))
+        let monthly = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier.hasSuffix(".monthly") })
+        try session.disableAutoRenewForTransaction(identifier: monthly.identifier)
+        XCTAssertTrue(waitFor(app.buttons["pro.lifetime"], timeout: 25))
+        app.buttons["pro.lifetime"].tap()
+        app.buttons["pro.purchase"].tap()
+        XCTAssertTrue(waitFor(app.descendants(matching: .any)["pro.active"], timeout: 10))
+        XCTAssertFalse(app.buttons["Manage Subscription"].exists)
+        let lifetime = try XCTUnwrap(session.allTransactions().first { $0.productIdentifier.hasSuffix(".lifetime") })
+        try session.refundTransaction(identifier: lifetime.identifier)
+        XCTAssertTrue(waitFor(app.buttons["pro.annual"], timeout: 10))
+    }
+
+    func testProOffersAreInCompanionAndEditorRemainsFree() throws {
+        let session = try makeStoreSession()
+        defer { session.clearTransactions() }
+        // Keep this capture separate. Tests of UIPasteControl need the general pasteboard.
+        let app = XCUIApplication()
+        app.launchArguments = SharedAppSession.defaultLaunchArguments + ["-uiTestPrivateClipboard"]
+        app.launch()
+        defer { app.terminate() }
+        let kb = KeyboardDriver(app: app)
+        kb.refreshFrames()
+        let pro = app.buttons["openPro"]
+        XCTAssertTrue(pro.isHittable)
+        XCTAssertEqual(pro.frame.midY, app.buttons["Set Up"].frame.midY, accuracy: 2)
+        capturePanel("Playground header")
+        pro.tap()
+        XCTAssertTrue(waitFor(app.buttons["pro.annual"], timeout: 12))
+        XCTAssertTrue(app.buttons["pro.annual"].isSelected)
+        XCTAssertTrue(app.buttons["pro.purchase"].isHittable)
+        XCTAssertTrue(app.buttons["pro.restore"].exists)
+        XCTAssertTrue(app.buttons["pro.purchase"].label.contains("7 days"))
+        capturePanel("Pro annual")
+        app.buttons["pro.monthly"].tap()
+        XCTAssertTrue(app.buttons["pro.monthly"].isSelected)
+        XCTAssertFalse(app.buttons["pro.purchase"].label.contains("7 days"))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        capturePanel("Pro monthly")
+        app.buttons["pro.lifetime"].tap()
+        XCTAssertTrue(app.buttons["pro.purchase"].label.hasPrefix("Buy"))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        capturePanel("Pro lifetime")
+        app.buttons["pro.done"].tap()
+        XCTAssertTrue(waitFor(app.buttons["key.emoji"]))
+        kb.holdKey("pasteText", duration: 0.7)
+        XCTAssertTrue(waitFor(app.switches["Save copied text"]))
+        app.buttons["Back to keyboard"].tap()
+    }
+
     func testPracticeSheetsCloseHistoryAndResumeCaptureOnDismissal() {
         let kb = makeDriver()
         let app = kb.app
-        kb.tapKey("clipboard")
+        kb.holdKey("pasteText", duration: 0.7)
         app.switches["Save copied text"].tap()
-        var expected = ""
         for (index, buttons) in [("Set Up", "Done"), ("openDictionary", "dictionary.done")].enumerated() {
             app.buttons[buttons.0].tap()
             let close = app.buttons[buttons.1]
-            XCTAssertTrue(waitFor(close, timeout: 4))
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 4))
             close.tap()
-            kb.waitForKeyboardReady(key: "a")
-            kb.tapKey("a")
-            expected += index == 0 ? "A" : "a"
-            kb.assertEditor(expected)
+            kb.tapAfterReattachment("a")
+            kb.assertEditor(index == 0 ? "A" : "Aa")
             app.buttons["Copy"].tap()
-            kb.tapKey("clipboard")
+            kb.holdKey("pasteText", duration: 0.7)
             XCTAssertTrue(waitFor(app.cells["clipboard.item.\(index)"]))
         }
         // Hiding the keyboard detaches the UIInputView; tapping the editor again must resume capture.
@@ -524,15 +793,10 @@ final class KeyboardFeaturesUITests: XCTestCase {
         XCTAssertTrue(waitFor(app.buttons["Hide keyboard"]))
         app.buttons["Hide keyboard"].tap()
         kb.editor.tap()
-        kb.waitForKeyboardReady(key: "b")
-        kb.tapKey("b")
-        let insertedB = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value CONTAINS[c] 'b'"),
-            object: kb.editor
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [insertedB], timeout: 4), .completed)
+        kb.tapAfterReattachment("b")
+        kb.assertEditor("Aab")
         app.buttons["Copy"].tap()
-        kb.tapKey("clipboard")
+        kb.holdKey("pasteText", duration: 0.7)
         XCTAssertTrue(waitFor(app.cells["clipboard.item.2"]))
         app.switches["Save copied text"].tap()
         app.buttons["Back to keyboard"].tap()
@@ -541,7 +805,7 @@ final class KeyboardFeaturesUITests: XCTestCase {
     func testClipboardCaptureReuseAndClear() {
         let kb = makeDriver()
         let app = kb.app
-        kb.tapKey("clipboard")
+        kb.holdKey("pasteText", duration: 0.7)
         let toggle = app.switches["Save copied text"]
         XCTAssertTrue(waitFor(toggle))
         capturePanel("clipboard-off")
@@ -551,14 +815,19 @@ final class KeyboardFeaturesUITests: XCTestCase {
             kb.typeKeys(word.map(String.init))
             app.buttons["Copy"].tap()
             app.buttons["Clear"].tap()
+            // Opening history saves the current copy. The hold must not also paste it.
+            kb.holdKey("pasteText", duration: 0.7)
+            XCTAssertTrue(waitFor(app.cells["clipboard.item.0"]))
+            app.buttons["Back to keyboard"].tap()
+            kb.assertEditor("")
         }
-        kb.tapKey("clipboard")
+        kb.holdKey("pasteText", duration: 0.7)
         let older = app.cells["clipboard.item.1"]
         XCTAssertTrue(waitFor(older))
         capturePanel("history")
         older.tap()
         kb.assertEditor("Cat")
-        kb.tapKey("clipboard")
+        kb.holdKey("pasteText", duration: 0.7)
         app.buttons["Remove clip"].firstMatch.tap()
         XCTAssertFalse(older.exists)
         app.buttons["Clear clipboard history"].tap()
@@ -734,11 +1003,10 @@ final class KeyboardFeaturesUITests: XCTestCase {
         // Close Dictionary and verify the edited capitalization takes effect in the playground.
         app.buttons["dictionary.done"].tap()
         app.buttons["Clear"].tap()
-        kb.waitForKeyboardReady(key: "a")
-        kb.typeWord("a ")
-        kb.typeWord("zqx")
-        XCTAssertTrue(waitFor(suggestion, timeout: 4))
-        XCTAssertEqual(suggestion.label, "Insert Zqxk")
+        kb.tapAfterReattachment("a")
+        kb.typeWord(" zqx")
+        kb.assertEditor("A zqx")
+        XCTAssertTrue(suggestion.wait(for: \.label, toEqual: "Insert Zqxk", timeout: 4))
 
         // Verify Clear Dictionary flow and clean up state.
         openDictionary.tap()
@@ -813,6 +1081,13 @@ final class KeyboardFeaturesUITests: XCTestCase {
 
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(waitFor(list, timeout: 4))
+        let pro = list.buttons["setup.openPro"]
+        XCTAssertTrue(pro.isHittable)
+        XCTAssertLessThan(pro.frame.midY, list.buttons["Open Settings"].frame.midY)
+        capturePanel("Setup")
+        pro.tap()
+        XCTAssertTrue(waitFor(app.buttons["pro.done"]))
+        app.buttons["pro.done"].tap()
         XCTAssertTrue(waitFor(list.descendants(matching: .any)["setup.dictation"].firstMatch, timeout: 4))
         let versionRow = list.descendants(matching: .any)["about.version"].firstMatch
         let buildRow = list.descendants(matching: .any)["about.build"].firstMatch
@@ -832,7 +1107,31 @@ final class KeyboardFeaturesUITests: XCTestCase {
         XCTAssertFalse(buildText.isEmpty, "Build row should display a build number")
         XCTAssertNotEqual(buildText, "Unknown")
 
-        app.buttons["Done"].tap()
+        let credits = list.buttons["about.credits"]
+        if !credits.exists || !credits.isHittable { list.swipeUp() }
+        XCTAssertTrue(credits.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        credits.tap()
+        let creditsBar = app.navigationBars["Data and Licenses"]
+        XCTAssertTrue(waitFor(creditsBar))
+        capturePanel("Data credits")
+        let license = app.buttons["credits.license.Apache-2.0"]
+        for _ in 0..<8 where !license.exists || !license.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(waitFor(license))
+        license.tap()
+        let licenseText = app.staticTexts["license.paragraph.0"]
+        XCTAssertTrue(waitFor(licenseText), "The license text should be bundled")
+        XCTAssertTrue(licenseText.label.contains("Apache License"), licenseText.label)
+        capturePanel("Bundled license")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(waitFor(creditsBar))
+        creditsBar.buttons.firstMatch.tap()
+        XCTAssertTrue(waitFor(credits))
+
+        // Scrolling the folded Duo's setup list can collapse the navigation bar.
+        let done = app.buttons["Done"]
+        if !done.exists || !done.isHittable { list.swipeDown() }
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        done.tap()
 
         let settings = app.buttons["Keyboard settings"]
         XCTAssertTrue(waitFor(settings, timeout: 8))
@@ -867,7 +1166,7 @@ final class KeyboardFeaturesUITests: XCTestCase {
         XCTAssertFalse(expand.exists)
 
         // Swipe right across the toolbar to dock one notch to the right.
-        let leftToolbar = kb.coordinate(for: "clipboard")
+        let leftToolbar = kb.coordinate(for: "emoji")
         let rightToolbar = kb.coordinate(for: "dismiss")
         leftToolbar.press(forDuration: 0.01, thenDragTo: rightToolbar, withVelocity: .fast, thenHoldForDuration: 0.02)
 
@@ -899,7 +1198,7 @@ final class KeyboardFeaturesUITests: XCTestCase {
         kb.assertEditor("Ab")
 
         // Swipe right across the toolbar to move one notch back to full width.
-        let dockedLeftToolbar = kb.coordinate(for: "clipboard")
+        let dockedLeftToolbar = kb.coordinate(for: "emoji")
         let dockedRightToolbar = kb.coordinate(for: "dismiss")
         dockedLeftToolbar.press(forDuration: 0.01, thenDragTo: dockedRightToolbar, withVelocity: .fast, thenHoldForDuration: 0.02)
         let expandGone = XCTNSPredicateExpectation(
@@ -914,7 +1213,7 @@ final class KeyboardFeaturesUITests: XCTestCase {
         // Swipe left across the toolbar to dock one notch to the left, then tap expand.
         kb.coordinate(for: "dismiss").press(
             forDuration: 0.01,
-            thenDragTo: kb.coordinate(for: "clipboard"),
+            thenDragTo: kb.coordinate(for: "emoji"),
             withVelocity: .fast,
             thenHoldForDuration: 0.02
         )
@@ -925,5 +1224,179 @@ final class KeyboardFeaturesUITests: XCTestCase {
             object: expand
         )
         XCTAssertEqual(XCTWaiter.wait(for: [expandGoneAgain], timeout: 4), .completed)
+    }
+
+    /// The theme grids are lazy, so a card below the fold may not exist until it scrolls near the screen.
+    private func scrollToThemeCard(_ card: XCUIElement) {
+        let sheet = XCUIApplication().scrollViews.containing(.button, identifier: "themes.slot.light").firstMatch
+        for _ in 0..<4 where !card.exists || !card.isHittable {
+            let start = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            let end = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.05)
+        }
+    }
+
+    func testThemeBrowserAndKeyboardSettingsThemes() throws {
+        let session = try makeStoreSession()
+        defer { session.clearTransactions() }
+        let kb = makeDriver()
+        let app = kb.app
+
+        // Open the companion app's Theme Pack browser and pick Light and Dark palettes.
+        let themesButton = app.buttons["openThemes"]
+        XCTAssertTrue(waitFor(themesButton, timeout: 4))
+        themesButton.tap()
+
+        let lightSlot = app.buttons["themes.slot.light"]
+        let darkSlot = app.buttons["themes.slot.dark"]
+        XCTAssertTrue(waitFor(lightSlot, timeout: 4))
+        XCTAssertTrue(darkSlot.exists)
+
+        // Without Pro, the Theme Browser surfaces the Pro offer while keeping practice themes free to try.
+        let proBannerButton = app.buttons["themes.openPro"]
+        XCTAssertTrue(waitFor(proBannerButton, timeout: 6))
+        proBannerButton.tap()
+        XCTAssertTrue(waitFor(app.buttons["pro.done"], timeout: 6))
+        app.buttons["pro.done"].tap()
+        XCTAssertTrue(waitFor(lightSlot, timeout: 4))
+
+        // The Per-App Themes Shortcuts guide opens cleanly from the Theme Browser.
+        let perAppGuide = app.buttons["themes.perAppGuide"]
+        XCTAssertTrue(waitFor(perAppGuide, timeout: 4))
+        perAppGuide.tap()
+        XCTAssertTrue(waitFor(app.buttons["themes.openShortcuts"], timeout: 4))
+        app.buttons["themes.perAppGuide.done"].tap()
+        XCTAssertTrue(waitFor(lightSlot, timeout: 4))
+
+        lightSlot.tap()
+        let lightFilter = app.buttons["themes.filter.light"]
+        XCTAssertTrue(waitFor(lightFilter, timeout: 4))
+        XCTAssertTrue(lightFilter.isSelected)
+        let monkeyLightCard = app.buttons["themes.card.monkey-light"]
+        scrollToThemeCard(monkeyLightCard)
+        XCTAssertTrue(waitFor(monkeyLightCard, timeout: 4))
+        XCTAssertFalse(app.buttons["themes.card.iterm2-dracula"].exists)
+        monkeyLightCard.tap()
+        XCTAssertTrue(monkeyLightCard.isSelected)
+
+        for _ in 0..<4 where !darkSlot.isHittable { app.swipeDown(velocity: .slow) }
+        darkSlot.tap()
+        let darkFilter = app.buttons["themes.filter.dark"]
+        XCTAssertTrue(waitFor(darkFilter, timeout: 4))
+        XCTAssertTrue(darkFilter.isSelected)
+        let draculaCard = app.buttons["themes.card.iterm2-dracula"]
+        scrollToThemeCard(draculaCard)
+        XCTAssertTrue(waitFor(draculaCard, timeout: 4))
+        XCTAssertFalse(app.buttons["themes.card.monkey-light"].exists)
+        draculaCard.tap()
+        XCTAssertTrue(draculaCard.isSelected)
+
+        app.buttons["themes.done"].tap()
+        XCTAssertTrue(waitFor(app.buttons["Keyboard settings"], timeout: 4))
+
+        // Typing continues to work with a color theme active, and the in-keyboard Themes tab switches Light/Dark slots.
+        kb.invalidateFrames()
+        kb.tapKey("q")
+        kb.assertEditor("Q")
+
+        app.buttons["Keyboard settings"].tap()
+        let settingsTabs = app.segmentedControls["settings.tabs"]
+        XCTAssertTrue(waitFor(settingsTabs, timeout: 4))
+        let themesTab = settingsTabs.buttons["Themes"]
+        XCTAssertTrue(waitFor(themesTab, timeout: 4))
+        themesTab.tap()
+
+        let slotSwitcher = app.segmentedControls["settings.themes.slot"]
+        XCTAssertTrue(waitFor(slotSwitcher, timeout: 4))
+        slotSwitcher.buttons["Light"].tap()
+        XCTAssertTrue(waitFor(app.buttons["settings.theme.monkey-light"], timeout: 4))
+        XCTAssertFalse(app.buttons["settings.theme.iterm2-dracula"].exists)
+        let systemOption = app.buttons["settings.theme.system"]
+        XCTAssertTrue(waitFor(systemOption, timeout: 4))
+        systemOption.tap()
+
+        slotSwitcher.buttons["Dark"].tap()
+        XCTAssertTrue(waitFor(app.buttons["settings.theme.iterm2-dracula"], timeout: 4))
+        XCTAssertFalse(app.buttons["settings.theme.monkey-light"].exists)
+        systemOption.tap()
+
+        app.buttons["Done"].tap()
+        kb.tapKey("a")
+        kb.assertEditor("Qa")
+    }
+
+    func testLanguageSwitchingInSettingsAndTyping() {
+        let kb = makeDriver()
+        let app = kb.app
+
+        // Switch to Spanish via Settings -> Typing -> Languages.
+        app.buttons["Keyboard settings"].tap()
+        let typingTab = app.buttons["Typing"]
+        XCTAssertTrue(waitFor(typingTab, timeout: 4))
+        typingTab.tap()
+
+        let spanishOption = app.buttons["settings.language.es"]
+        for _ in 0..<4 where !spanishOption.isHittable { app.swipeUp() }
+        XCTAssertTrue(waitFor(spanishOption, timeout: 4))
+        spanishOption.tap()
+        app.buttons["Done"].tap()
+
+        // Spanish layout shows dedicated ñ key and Español label on Space.
+        let enye = app.keys["key.ñ"].firstMatch
+        XCTAssertTrue(waitFor(enye, timeout: 4))
+        kb.invalidateFrames()
+        kb.tapKey("ñ")
+        kb.assertEditor("Ñ")
+
+        // Switch back to English via Settings -> Typing -> Languages.
+        app.buttons["Keyboard settings"].tap()
+        XCTAssertTrue(waitFor(app.buttons["Typing"], timeout: 4))
+        app.buttons["Typing"].tap()
+        let englishOption = app.buttons["settings.language.en"]
+        for _ in 0..<4 where !englishOption.isHittable { app.swipeUp() }
+        XCTAssertTrue(waitFor(englishOption, timeout: 4))
+        englishOption.tap()
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.keys["key.ñ"].exists)
+    }
+
+    func testKeyBackgroundsToggleSyncsBetweenSettingsAndThemeBrowser() throws {
+        let kb = makeDriver()
+        let app = kb.app
+
+        app.buttons["Keyboard settings"].tap()
+        let settingsToggle = app.switches["Key backgrounds"]
+        if !settingsToggle.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(waitFor(settingsToggle, timeout: 4))
+        XCTAssertEqual(settingsToggle.value as? String, "1")
+        settingsToggle.tap()
+        XCTAssertEqual(settingsToggle.value as? String, "0")
+        app.buttons["Done"].tap()
+
+        kb.invalidateFrames()
+        kb.tapKey("h")
+        kb.tapKey("i")
+        kb.assertEditor("Hi")
+
+        let themesButton = app.buttons["openThemes"]
+        XCTAssertTrue(waitFor(themesButton, timeout: 4))
+        themesButton.tap()
+
+        let themesToggle = app.switches["themes.keyBackgroundsToggle"]
+        XCTAssertTrue(waitFor(themesToggle, timeout: 4))
+        XCTAssertEqual(themesToggle.value as? String, "0")
+        themesToggle.tap()
+        XCTAssertEqual(themesToggle.value as? String, "1")
+        app.buttons["themes.done"].tap()
+
+        app.buttons["Keyboard settings"].tap()
+        if !settingsToggle.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(waitFor(settingsToggle, timeout: 4))
+        XCTAssertEqual(settingsToggle.value as? String, "1")
+        app.buttons["Done"].tap()
     }
 }

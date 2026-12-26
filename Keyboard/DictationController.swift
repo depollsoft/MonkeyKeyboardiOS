@@ -107,7 +107,9 @@ final class DictationController {
                 isReplacingSelection: replacing
             )
             let formattedRaw = DictationInsertionFormatter.format(
-                RuleBasedDictationCleaner.cleanVerbatim(rawText, sentenceStart: context.isSentenceStart),
+                RuleBasedDictationCleaner.cleanVerbatim(
+                    rawText, sentenceStart: context.isSentenceStart, language: context.language
+                ),
                 context: context,
                 isReplacingSelection: replacing
             )
@@ -152,6 +154,10 @@ final class DictationController {
             }
         }
         engine.onError = { [weak self] error in self?.fail(error) }
+    }
+
+    func setLanguage(_ language: KeyboardLanguage) {
+        engine.setLocale(language.speechLocale)
     }
 
     func setSmartCleanup(_ enabled: Bool) {

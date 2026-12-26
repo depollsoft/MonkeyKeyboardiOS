@@ -1,8 +1,335 @@
 @preconcurrency import AVFoundation
 import XCTest
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 import Security
+
+final class ProTests: XCTestCase {
+    func testSubscriptionRequiresFutureExpiryAndLifetimeWins() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let monthly = ProAccess(plan: .monthly, expiration: now.addingTimeInterval(10))
+        let annual = ProAccess(plan: .annual, expiration: now.addingTimeInterval(20))
+        let lifetime = ProAccess(plan: .lifetime, expiration: nil)
+        XCTAssertNil(ProAccess.current(from: [], at: now))
+        XCTAssertNil(ProAccess.current(from: [.init(plan: .monthly, expiration: nil)], at: now))
+        XCTAssertNil(ProAccess.current(from: [monthly], at: now.addingTimeInterval(10)))
+        XCTAssertEqual(ProAccess.current(from: [monthly, annual], at: now), annual)
+        XCTAssertEqual(ProAccess.current(from: [annual, lifetime, monthly], at: now), lifetime)
+        let data = try JSONEncoder().encode(annual)
+        XCTAssertEqual(try JSONDecoder().decode(ProAccess.self, from: data), annual)
+    }
+
+    @MainActor
+    func testSupersededRefreshSharesTheLatestSaveResult() async {
+        let refresh = ProAccessRefresh()
+        let lifetime = ProAccess(plan: .lifetime, expiration: nil)
+        for succeeds in [true, false] {
+            var writes = [ProAccess?]()
+            let canFinish = await refresh.run {
+                let newer = await refresh.run { lifetime } save: { access in
+                    writes.append(access)
+                    return succeeds
+                }
+                XCTAssertEqual(newer, succeeds)
+                return nil
+            } save: { access in
+                writes.append(access)
+                return true
+            }
+            XCTAssertEqual(canFinish, succeeds)
+            XCTAssertEqual(writes, [lifetime])
+        }
+    }
+
+    @MainActor
+    func testRefreshRetriesWhenNewerCallerCancels() async {
+        let refresh = ProAccessRefresh()
+        let lifetime = ProAccess(plan: .lifetime, expiration: nil)
+        var reads = 0
+        let canFinish = await refresh.run {
+            reads += 1
+            if reads == 1 {
+                let cancelled = Task { @MainActor in
+                    await refresh.run {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        return nil
+                    } save: { _ in
+                        XCTFail("Cancelled callers must not write access")
+                        return true
+                    }
+                }
+                let value = await cancelled.value
+                XCTAssertFalse(value)
+                return nil
+            }
+            return lifetime
+        } save: { access in
+            XCTAssertEqual(access, lifetime)
+            return true
+        }
+        XCTAssertTrue(canFinish)
+        XCTAssertEqual(reads, 2)
+    }
+
+    @MainActor
+    func testRawRecordingSurvivesAccessChanges() throws {
+        final class Recording: SpeechCaptureEngine {
+            var onUpdate: ((SpeechTranscriptUpdate) -> Void)?
+            var onError: ((SpeechCaptureError) -> Void)?
+            var cancelled = false
+            func start(input: SpeechInput) async throws {}
+            func finish() async -> String { "keep these words" }
+            func cancel() { cancelled = true }
+        }
+        func modeControl(in view: UIView) -> UISegmentedControl? {
+            if let control = view as? UISegmentedControl, control.accessibilityIdentifier == "dictation.mode" {
+                return control
+            }
+            for child in view.subviews {
+                if let control = modeControl(in: child) { return control }
+            }
+            return nil
+        }
+
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        let engine = Recording()
+        let controller = DictationController(engine: engine, cleaner: RuleBasedDictationCleaner())
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+                                    userDictionary: .shared, dictation: controller)
+        keyboard.host = host
+        keyboard.startDictation(mode: .verbatim)
+        defer { keyboard.cancelDictation() }
+        let panel = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? DictationPanel }.first)
+        let modes = try XCTUnwrap(modeControl(in: panel))
+        let transcript = SpeechTranscriptUpdate(volatileText: "keep these words")
+        engine.onUpdate?(transcript)
+        for enabled in [false, true] {
+            host.hasProAccess = enabled
+            keyboard.proAccessDidChange()
+            keyboard.layoutIfNeeded()
+            XCTAssertTrue(panel.superview === keyboard)
+            XCTAssertEqual(modes.isHidden, !enabled)
+            XCTAssertEqual(controller.state, .listening(transcript))
+            XCTAssertEqual(controller.mode, .verbatim)
+            XCTAssertFalse(engine.cancelled)
+        }
+    }
+
+    @MainActor
+    func testDictationUndoSurvivesProChangesWithoutExposingPaidActions() throws {
+        func button(_ label: String, in view: UIView) -> UIButton? {
+            guard !view.isHidden else { return nil }
+            if let control = view as? UIButton, control.accessibilityLabel == label { return control }
+            for child in view.subviews {
+                if let match = button(label, in: child) { return match }
+            }
+            return nil
+        }
+        for mode in [DictationCleanupMode.verbatim, .smart, .prompt] {
+            for startsPro in [false, true] where startsPro || mode == .verbatim {
+                let host = MockKeyboardHost()
+                host.isPreview = false
+                host.hasProAccess = startsPro
+                host.beforeCursor = "Hello "
+                host.afterCursor = "!"
+                host.selectedText = "original"
+                host.hasSelection = true
+                let controller = DictationController()
+                let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+                                            userDictionary: .shared, dictation: controller)
+                keyboard.host = host
+                keyboard.layoutIfNeeded()
+                controller.onDeliver?(.init(cleanedText: "new words", rawText: mode == .verbatim ? "new words" : "other",
+                                            mode: mode, usedLocalLLM: false, replacedSelection: "original"))
+                XCTAssertNotEqual(host.beforeCursor, "Hello ")
+                host.hasProAccess.toggle()
+                keyboard.proAccessDidChange()
+                keyboard.layoutIfNeeded()
+                XCTAssertNil(button("Rewrite with model", in: keyboard))
+                XCTAssertNil(button("Use raw transcript", in: keyboard))
+                try XCTUnwrap(button("Undo dictation", in: keyboard)).sendActions(for: .touchUpInside)
+                XCTAssertEqual(host.beforeCursor, "Hello original", "\(mode), startsPro = \(startsPro)")
+                XCTAssertEqual(host.afterCursor, "!")
+            }
+        }
+    }
+
+    @MainActor
+    func testBackspaceAfterDictationDeletesOneCharacterAtATime() throws {
+        for mode in [DictationCleanupMode.verbatim, .smart, .prompt] {
+            for selection in [nil, "original"] as [String?] {
+                let label = "\(mode), selection = \(selection ?? "none")"
+                let host = MockKeyboardHost()
+                host.isPreview = false
+                host.hasProAccess = true
+                host.beforeCursor = "Hello "
+                host.afterCursor = "!"
+                host.selectedText = selection
+                host.hasSelection = selection != nil
+                let controller = DictationController()
+                let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+                                            userDictionary: .shared, dictation: controller)
+                keyboard.host = host
+                keyboard.layoutIfNeeded()
+                controller.onDeliver?(.init(cleanedText: "new words", rawText: mode == .verbatim ? "new words" : "other",
+                                            mode: mode, usedLocalLLM: false, replacedSelection: selection))
+                let dictated = try XCTUnwrap(host.beforeCursor)
+                XCTAssertTrue(dictated.hasPrefix("Hello ") && dictated.count > "Hello ".count + 3, label)
+
+                let backspace = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }
+                    .first { $0.key == .backspace })
+                for count in 1...3 {
+                    backspace.onPress?(.backspace, nil)
+                    XCTAssertEqual(host.beforeCursor, String(dictated.dropLast(count)), label)
+                    XCTAssertEqual(host.afterCursor, "!", label)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testInstalledKeyboardUsesRawUntilProIsActive() throws {
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasProAccess = false
+        let controller = DictationController()
+        let history = ClipboardHistory(url: .temporaryDirectory.appending(path: UUID().uuidString))
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+                                    userDictionary: .shared, dictation: controller, clipboard: history)
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        let paste = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let voice = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .voice })
+        XCTAssertNil(paste.onClipboardHistory)
+        XCTAssertNil(voice.onPromptDictation)
+        keyboard.startDictation(mode: .prompt)
+        XCTAssertEqual(controller.mode, .verbatim)
+        keyboard.cancelDictation()
+        keyboard.startDictation(mode: .smart)
+        XCTAssertEqual(controller.mode, .verbatim)
+        keyboard.cancelDictation()
+        host.hasProAccess = true
+        keyboard.proAccessDidChange()
+        keyboard.layoutIfNeeded()
+        XCTAssertNotNil(paste.onClipboardHistory)
+        XCTAssertNotNil(voice.onPromptDictation)
+        keyboard.startDictation(mode: .smart)
+        XCTAssertEqual(controller.mode, .smart)
+        host.hasProAccess = false
+        keyboard.proAccessDidChange()
+        XCTAssertEqual(controller.state, .idle)
+        keyboard.layoutIfNeeded()
+        XCTAssertNil(paste.onClipboardHistory)
+    }
+
+    @MainActor
+    func testOpeningProToolsRefreshesAccessFromHost() throws {
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasProAccess = false
+        var refreshedCount = 0
+        let controller = DictationController()
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+                                    userDictionary: .shared, dictation: controller)
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        host.onRefreshProAccess = {
+            refreshedCount += 1
+            host.hasProAccess = true
+            keyboard.proAccessDidChange()
+        }
+        keyboard.startDictation()
+        defer { keyboard.cancelDictation() }
+        XCTAssertEqual(refreshedCount, 1)
+        XCTAssertEqual(controller.mode, .smart)
+        let panel = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? DictationPanel }.first)
+        func modeControl(in view: UIView) -> UISegmentedControl? {
+            if let control = view as? UISegmentedControl, control.accessibilityIdentifier == "dictation.mode" {
+                return control
+            }
+            for child in view.subviews {
+                if let match = modeControl(in: child) { return match }
+            }
+            return nil
+        }
+        XCTAssertFalse(try XCTUnwrap(modeControl(in: panel)).isHidden)
+
+        keyboard.cancelDictation()
+        keyboard.showSettings()
+        XCTAssertEqual(refreshedCount, 2)
+    }
+
+    @MainActor
+    func testExpiredPaidPostDictationActionDoesNotUndo() throws {
+        func button(_ label: String, in view: UIView) -> UIButton? {
+            guard !view.isHidden else { return nil }
+            if let control = view as? UIButton, control.accessibilityLabel == label { return control }
+            for child in view.subviews {
+                if let match = button(label, in: child) { return match }
+            }
+            return nil
+        }
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasProAccess = true
+        host.beforeCursor = "Hello "
+        let controller = DictationController()
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+                                    userDictionary: .shared, dictation: controller)
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        controller.onDeliver?(.init(cleanedText: "cleaned text", rawText: "raw text",
+                                    mode: .smart, usedLocalLLM: false))
+        XCTAssertEqual(host.beforeCursor, "Hello cleaned text")
+        let useRaw = try XCTUnwrap(button("Use raw transcript", in: keyboard))
+        // Simulate expiration right before the user taps the paid action button.
+        host.hasProAccess = false
+        useRaw.sendActions(for: .touchUpInside)
+        XCTAssertEqual(host.beforeCursor, "Hello cleaned text")
+        try XCTUnwrap(button("Undo dictation", in: keyboard)).sendActions(for: .touchUpInside)
+        XCTAssertEqual(host.beforeCursor, "Hello ")
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    // Clipboard capture requires a live window, unavailable to the hostless Catalyst runner.
+    @MainActor
+    func testHistoryCanBeErasedButNotReadOrCapturedAfterExpiry() throws {
+        let history = ClipboardHistory(url: .temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? history.setEnabled(false) }
+        try history.setEnabled(true)
+        try history.capture(changeCount: 1) { "private" }
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasProAccess = false
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+                                    userDictionary: .shared, clipboard: history,
+                                    pasteboard: { XCTFail("Read clipboard after expiration"); return .general })
+        keyboard.host = host
+        let window = UIWindow(frame: keyboard.bounds)
+        window.addSubview(keyboard)
+        defer { keyboard.removeFromSuperview() }
+        keyboard.layoutIfNeeded()
+        keyboard.setClipboardActive(true)
+        XCTAssertNotNil(keyboard.window)
+        let paste = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        try XCTUnwrap(paste.onClipboardHistory)()
+        let panel = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? ClipboardPanel }.first)
+        let table = try XCTUnwrap(panel.subviews.compactMap { $0 as? UITableView }.first)
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 0)
+        let toggle = try XCTUnwrap(panel.subviews.compactMap { $0 as? UISwitch }.first)
+        toggle.isOn = false
+        toggle.sendActions(for: .valueChanged)
+        XCTAssertFalse(history.enabled)
+        XCTAssertFalse(toggle.isEnabled)
+        let back = try XCTUnwrap(panel.subviews.compactMap { $0 as? UIButton }.first { $0.accessibilityLabel == "Back to keyboard" })
+        back.sendActions(for: .touchUpInside)
+        keyboard.layoutIfNeeded()
+        XCTAssertNil(paste.onClipboardHistory, "Holding Paste has nothing to open once expired history is erased")
+    }
+    #endif
+}
 
 final class KeyboardTests: XCTestCase {
     func testPixelMappingInBothLayouts() {
@@ -17,6 +344,29 @@ final class KeyboardTests: XCTestCase {
             }
             for character in "1234567890,." { XCTAssertTrue(keys.contains(.text(String(character)))) }
             XCTAssertEqual(keys.filter { $0 == .space }.count, layout.split ? 2 : 1)
+        }
+    }
+
+    func testPlaygroundMatchesInstalledKeyboardBoundsAndSafeArea() {
+        // iOS 27.1 Duo and iOS 27.0 iPhone 18 Pro, with the standard height.
+        let cases: [(display: CGSize, compact: Bool, globe: Bool, safeBottom: CGFloat,
+                     installed: CGRect, panelHeight: CGFloat, innerBottom: CGFloat)] = [
+            (CGSize(width: 951, height: 669), false, true, 34, CGRect(x: 75, y: 398, width: 801, height: 255), 278, 18),
+            (CGSize(width: 466, height: 678), false, true, 34, CGRect(x: 7, y: 391, width: 452, height: 255), 292, 2),
+            (CGSize(width: 669, height: 951), false, true, 34, CGRect(x: 7, y: 626, width: 655, height: 255), 330, 0),
+            (CGSize(width: 402, height: 874), false, false, 34, CGRect(x: 0, y: 544, width: 402, height: 255), 347, 0),
+            (CGSize(width: 874, height: 402), true, false, 20, CGRect(x: 75, y: 174, width: 724, height: 208), 228, 0)
+        ]
+        for sample in cases {
+            let safe = UIEdgeInsets(top: 0, left: 0, bottom: sample.safeBottom, right: 0)
+            let insets = KeyboardLayout.playgroundInsets(display: sample.display, compactHeight: sample.compact,
+                                                        showsGlobe: sample.globe, safeArea: safe)
+            let height = KeyboardLayout.preferredHeight(width: sample.installed.width, compactHeight: sample.compact)
+                + insets.top + insets.bottom
+            let panel = CGRect(x: 0, y: sample.display.height - height, width: sample.display.width, height: height)
+            XCTAssertEqual(panel.height, sample.panelHeight)
+            XCTAssertEqual(panel.inset(by: insets), sample.installed)
+            XCTAssertEqual(max(0, safe.bottom - insets.bottom), sample.innerBottom)
         }
     }
 
@@ -853,7 +1203,7 @@ final class KeyboardTests: XCTestCase {
 
                 // Verify every control on the Layout tab fits inside the scroll viewport.
                 let switches = findViews(of: UISwitch.self, in: scroll)
-                XCTAssertEqual(switches.count, 3)
+                XCTAssertEqual(switches.count, 4)
                 for control in (segmentedControls as [UIControl]) + (switches as [UIControl]) {
                     let frame = control.convert(control.bounds, to: scroll)
                     XCTAssertTrue(
@@ -869,7 +1219,7 @@ final class KeyboardTests: XCTestCase {
                 XCTAssertEqual(changedTheme, .classic)
 
                 // Verify Typing and Feedback tabs also fit inside the scroll viewport at wide Standard size.
-                let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first { $0 !== themeControl && $0.numberOfSegments == 3 && $0.titleForSegment(at: 0) == "Layout" })
+                let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first { $0 !== themeControl && $0.numberOfSegments == 4 && $0.titleForSegment(at: 0) == "Layout" })
                 for tabIndex in [1, 2] {
                     tabBar.selectedSegmentIndex = tabIndex
                     tabBar.sendActions(for: .valueChanged)
@@ -886,6 +1236,44 @@ final class KeyboardTests: XCTestCase {
                             "Tab \(tabIndex) control \(control.accessibilityLabel ?? "") \(frame) clipped outside \(tabVisibleRect)"
                         )
                     }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testKeyboardSettingsScrollIndicatorClearsControls() throws {
+        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+            (view as? T).map { [$0] } ?? view.subviews.flatMap { findViews(of: type, in: $0) }
+        }
+
+        // UIKit draws the indicator within about 6 points of the scroll view's edge.
+        let indicatorWidth: CGFloat = 8
+        for width in [CGFloat(320), 390, 801, 951] {
+            let settings = KeyboardSettings(preferences: KeyboardPreferences(), preview: false)
+            settings.frame = CGRect(x: 0, y: 0, width: width, height: 220)
+            settings.layoutIfNeeded()
+            let scroll = try XCTUnwrap(findViews(of: UIScrollView.self, in: settings).first)
+            let tabs = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+                $0.accessibilityIdentifier == "settings.tabs"
+            })
+            XCTAssertTrue(settings.bounds.contains(scroll.frame))
+
+            for tab in 0..<tabs.numberOfSegments {
+                tabs.selectedSegmentIndex = tab
+                tabs.sendActions(for: .valueChanged)
+                settings.setNeedsLayout()
+                settings.layoutIfNeeded()
+                XCTAssertEqual(scroll.contentSize.width, scroll.bounds.width, accuracy: 0.5)
+                let controls = findViews(of: UIControl.self, in: scroll).filter { $0.bounds.width > 0 }
+                XCTAssertFalse(controls.isEmpty)
+                for control in controls {
+                    let frame = control.convert(control.bounds, to: scroll)
+                    // Both edges matter: the indicator moves to the left in right-to-left layouts.
+                    XCTAssertGreaterThanOrEqual(frame.minX, indicatorWidth, "Tab \(tab) at width \(width)")
+                    XCTAssertLessThanOrEqual(
+                        frame.maxX, scroll.bounds.width - indicatorWidth, "Tab \(tab) at width \(width)"
+                    )
                 }
             }
         }
@@ -953,7 +1341,8 @@ final class KeyboardTests: XCTestCase {
             return matches
         }
         let scroll = try XCTUnwrap(findViews(of: UIScrollView.self, in: accessibleSettings).first)
-        XCTAssertEqual(scroll.bounds.width, 704, accuracy: 1)
+        let scrollContent = try XCTUnwrap(scroll.subviews.first { $0 is UIStackView })
+        XCTAssertEqual(scrollContent.bounds.width, 704, accuracy: 1)
         let themeControl = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: scroll).first { $0.accessibilityLabel == "Theme" })
         let expectedColumnWidth = (704 - 4 - 52) / 2.0
         XCTAssertEqual(themeControl.bounds.width, expectedColumnWidth, accuracy: 2)
@@ -1046,7 +1435,7 @@ final class KeyboardTests: XCTestCase {
 
         // Feedback tab: Key preview exists, Firm haptics, Fast hold (200ms).
         let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
-            $0.numberOfSegments == 3 && $0.titleForSegment(at: 0) == "Layout"
+            $0.numberOfSegments == 4 && $0.titleForSegment(at: 0) == "Layout"
         })
         try selectSegment("Feedback", in: tabBar)
         settings.layoutIfNeeded()
@@ -1101,7 +1490,7 @@ final class KeyboardTests: XCTestCase {
         reopenedNumbers.sendActions(for: .valueChanged)
 
         let reopenedTabs = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: reopened).first {
-            $0.numberOfSegments == 3 && $0.titleForSegment(at: 0) == "Layout"
+            $0.numberOfSegments == 4 && $0.titleForSegment(at: 0) == "Layout"
         })
         try selectSegment("Feedback", in: reopenedTabs)
         reopened.layoutIfNeeded()
@@ -1837,6 +2226,72 @@ final class SwipeTests: XCTestCase {
             trace.append(point)
         }
         return trace
+    }
+
+    func testOffCenterSwipesAcrossKeyboardWidths() throws {
+        for width in [390.0, 801.0, 951.0] {
+            let keys = geometry(width)
+            let decoder = SwipeDecoder(keys: keys)
+            let pitch = keys[0].1.width
+            var misses = [String]()
+            // Touch down or lift just across the border with a neighbor.
+            // For example, "hello" ends nearer P than O, also plausible for "help".
+            for (target, start, end) in [
+                ("as", 0.0, 0.64), ("hello", 0, 0.64), ("words", 0, 0.64),
+                ("of", -0.58, 0), ("have", -0.58, 0)
+            ] {
+                var path = [CGPoint]()
+                for letter in target {
+                    let frame = try XCTUnwrap(keys.first { $0.0 == String(letter) }).1
+                    let point = CGPoint(x: frame.midX, y: frame.midY)
+                    if let last = path.last {
+                        if last == point { continue }
+                        for fraction in [0.25, 0.5, 0.75] {
+                            path.append(CGPoint(x: last.x + fraction * (point.x - last.x),
+                                                y: last.y + fraction * (point.y - last.y)))
+                        }
+                    }
+                    path.append(point)
+                }
+                path[0].x += pitch * start
+                path[path.count - 1].x += pitch * end
+                let matches = decoder.candidates(for: path)
+                XCTAssertTrue(matches.contains(target), "\(width) \(target) -> \(matches)")
+                if matches.first != target { misses.append(target) }
+            }
+            XCTAssertLessThanOrEqual(misses.count, 1, "Off-center misses on \(width): \(misses)")
+        }
+    }
+
+    func testSwipeModelCanBeShedWithoutLosingGeometryOrReloadingOnTouch() {
+        let keys = geometry(390)
+        let decoder = SwipeDecoder(keys: keys)
+        let path = gesture("hello", keys: keys)
+        weak var previous: SwipeModel?
+        previous = SwipeLexicon.shared.swipeModel
+        XCTAssertNotNil(previous)
+        SwipeLexicon.dropPredictor()
+        XCTAssertNil(previous)
+        XCTAssertEqual(decoder.candidates(for: path).first, "hello")
+        XCTAssertNil(SwipeLexicon.shared.swipeModel)
+        SwipeLexicon.warmUp()
+        XCTAssertNotNil(SwipeLexicon.shared.swipeModel)
+        XCTAssertEqual(decoder.candidates(for: path).first, "hello")
+    }
+
+    func testSwipeModelAlignmentAndInvalidInput() throws {
+        XCTAssertNil(SwipeModel(data: Data("MKS1".utf8)))
+        let model = try XCTUnwrap(SwipeLexicon.shared.swipeModel)
+        XCTAssertNil(model.predict([], split: false))
+        XCTAssertNil(model.predict([.zero, .zero], split: false))
+        let path = [CGPoint(x: 6, y: 1.5), CGPoint(x: 2.5, y: 0.5),
+                    CGPoint(x: 9, y: 1.5), CGPoint(x: 8.5, y: 0.5)]
+        let prediction = try XCTUnwrap(model.predict(path, split: false))
+        // Independent forward sum on the exported PyTorch weights.
+        XCTAssertEqual(prediction.cost(for: "hello"), 0.05245, accuracy: 0.001)
+        XCTAssertEqual(prediction.cost(for: "hello"), prediction.cost(for: "helo"))
+        XCTAssertLessThan(prediction.cost(for: "hello"), prediction.cost(for: "help"))
+        XCTAssertEqual(prediction.likelyEnd, Int(Character("o").asciiValue! - 97))
     }
 
     func testRecognitionAcrossDisplays() {
@@ -2743,19 +3198,73 @@ private final class StubTouch: UITouch {
     private let targetView: UIView
     var pointInReference: CGPoint
     var stubPhase: UITouch.Phase = .moved
+    var stubTimestamp: TimeInterval = 0
 
-    init(view: UIView, point: CGPoint) {
+    private let owner: UIView
+
+    /// Points are in `view`. `owner` is the view UIKit sends the touch to.
+    init(view: UIView, point: CGPoint, owner: UIView? = nil) {
         self.targetView = view
+        self.owner = owner ?? view
         self.pointInReference = point
         super.init()
     }
 
-    override var view: UIView? { targetView }
+    override var view: UIView? { owner }
     override var phase: UITouch.Phase { stubPhase }
+    override var timestamp: TimeInterval { stubTimestamp }
 
     override func location(in view: UIView?) -> CGPoint {
         guard let view else { return pointInReference }
         return targetView.convert(pointInReference, to: view)
+    }
+}
+
+private final class TimedEvent: UIEvent {
+    let stubTouches: Set<UITouch>
+    let stubTime: TimeInterval
+    var samples: [UITouch]?
+    /// Overrides `samples` when several touches report in one event.
+    var samplesByTouch = [ObjectIdentifier: [UITouch]]()
+
+    init(_ touches: Set<UITouch>, at time: TimeInterval) {
+        stubTouches = touches
+        stubTime = time
+        super.init()
+    }
+
+    override var allTouches: Set<UITouch>? { stubTouches }
+    override var timestamp: TimeInterval { stubTime }
+    override func coalescedTouches(for touch: UITouch) -> [UITouch]? {
+        samplesByTouch[ObjectIdentifier(touch)] ?? samples
+    }
+}
+
+/// Delivers one step of a touch to the view UIKit would send it to.
+@MainActor
+private func send(_ touch: StubTouch, _ phase: UITouch.Phase, to view: UIView, at point: CGPoint,
+                  time: TimeInterval, alongside others: Set<UITouch> = []) {
+    touch.stubPhase = phase
+    touch.pointInReference = point
+    touch.stubTimestamp = time
+    let event = TimedEvent(others.union([touch]), at: time)
+    switch phase {
+    case .began: view.touchesBegan([touch], with: event)
+    case .moved: view.touchesMoved([touch], with: event)
+    default: view.touchesEnded([touch], with: event)
+    }
+}
+
+/// Slides a touch to a point in 50 ms, reporting every 5 ms like a real finger.
+@MainActor
+private func slide(_ touch: StubTouch, on view: UIView, to end: CGPoint, from time: TimeInterval,
+                   alongside others: Set<UITouch> = []) {
+    let start = touch.pointInReference
+    for step in 1...10 {
+        let progress = CGFloat(step) / 10
+        send(touch, .moved, to: view,
+             at: CGPoint(x: start.x + (end.x - start.x) * progress, y: start.y + (end.y - start.y) * progress),
+             time: time + 0.005 * Double(step), alongside: others)
     }
 }
 
@@ -2771,7 +3280,15 @@ private final class MockKeyboardHost: KeyboardHost {
         }
         set { fullBefore = newValue }
     }
-    var afterCursor: String? = ""
+    private var fullAfter: String? = ""
+    var afterCursorReads = 0
+    var afterCursor: String? {
+        get {
+            afterCursorReads += 1
+            return fullAfter
+        }
+        set { fullAfter = newValue }
+    }
     var selectedText: String?
     var hasSelection = false
     var capitalization: UITextAutocapitalizationType = .sentences
@@ -2782,12 +3299,15 @@ private final class MockKeyboardHost: KeyboardHost {
     var isSensitiveField = false
     var conversationContext: ConversationSnapshot?
     var isPreview = true
+    var hasProAccess = true
     var hasFullAccess = true
     var contentType: UITextContentType?
     var allowsClipboardHistory: Bool {
         (isPreview || hasFullAccess) && TypingState.allowsClipboardHistory(contentType: contentType, isSecure: false)
     }
 
+    var onRefreshProAccess: (() -> Void)?
+    func refreshProAccess() { onRefreshProAccess?() }
     func applyKeyboardSize(_ preferences: KeyboardPreferences) {}
     func dismissKeyboard() {}
     func apply(_ edit: TypingState.Edit) {
@@ -3162,7 +3682,6 @@ final class TouchDisambiguationTests: XCTestCase {
             XCTAssertEqual(suggestions.count, 3, "width=\(width)")
 
             let emoji = try XCTUnwrap(keyboard.subviews.first { $0.accessibilityIdentifier == "key.emoji" })
-            let clipboard = try XCTUnwrap(keyboard.subviews.first { $0.accessibilityIdentifier == "key.clipboard" })
             // Paste control fills its toolbar button bounds so outer 2pt edges never fall through to Paste help.
             XCTAssertEqual(pasteControl.frame.width, paste.bounds.width, accuracy: 0.01, "width=\(width)")
             XCTAssertEqual(pasteControl.frame.height, paste.bounds.height, accuracy: 0.01, "width=\(width)")
@@ -3182,7 +3701,6 @@ final class TouchDisambiguationTests: XCTestCase {
                 ("voice", voice, voice.frame),
                 ("settings", settings, settings.frame),
                 ("emoji", emoji, emoji.frame),
-                ("clipboard", clipboard, clipboard.frame),
                 ("dismiss", dismiss, dismiss.frame),
             ] + suggestions.enumerated().map { idx, btn in
                 ("completion.\(idx)", btn, keyboard.convert(btn.bounds, from: btn))
@@ -3899,6 +4417,626 @@ final class TouchDisambiguationTests: XCTestCase {
     }
 
     @MainActor
+    func testSwipeUsesDeliveredTouchWhenCoalescedSamplesAreEmpty() {
+        final class EmptySamplesEvent: UIEvent {
+            override func coalescedTouches(for touch: UITouch) -> [UITouch]? { [] }
+        }
+
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.capitalization = .none
+        let keyboard = makeKeyboard(width: 801, height: 237, host: host)
+        keyboard.startEditing()
+        let t = button(.text("t"), in: keyboard)
+        let o = button(.text("o"), in: keyboard)
+        let touch = StubTouch(view: keyboard, point: CGPoint(x: t.frame.midX, y: t.frame.midY))
+        let event = EmptySamplesEvent()
+        touch.stubPhase = .began
+        t.touchesBegan([touch], with: event)
+        touch.stubPhase = .moved
+        touch.pointInReference.x = keyboard.bounds.midX
+        t.touchesMoved([touch], with: event)
+        touch.stubPhase = .ended
+        touch.pointInReference.x = o.frame.midX
+        t.touchesEnded([touch], with: event)
+        XCTAssertEqual(host.beforeCursor, "to")
+    }
+
+    func testSwipeTrailStrokeAgesPointsFromWhenTheyArrived() {
+        let line = (0...4).map { CGPoint(x: CGFloat($0) * 10, y: 0) }
+        var stroke = SwipeTrailStroke()
+        stroke.update(Array(line[...1]), at: 1)
+        stroke.update(Array(line[...3]), at: 2)
+        XCTAssertEqual(stroke.samples.map(\.time), [1, 1, 2, 2])
+        // The faded end moves smoothly between points.
+        func span(after cutoff: TimeInterval) -> [CGFloat]? {
+            SwipeTrailStroke.path(of: stroke.curve, after: cutoff).map { [$0.boundingBox.minX, $0.boundingBox.maxX] }
+        }
+        XCTAssertEqual(span(after: 1.5), [15, 30])
+        XCTAssertEqual(try XCTUnwrap(span(after: 1.25)?.first), 10, accuracy: 0.001)
+        XCTAssertEqual(span(after: 0), [0, 30])
+        XCTAssertNil(span(after: 2))
+
+        // A batch that doubles back keeps its loop, and only the new points are fresh.
+        stroke.update(Array(line[...3]) + [line[4], line[3], line[2]], at: 3)
+        XCTAssertEqual(stroke.samples.map(\.point), Array(line[...3]) + [line[4], line[3], line[2]])
+        XCTAssertEqual(stroke.samples.map(\.time), [1, 1, 2, 2, 3, 3, 3])
+
+        // Keys thin long strokes, which can drop the latest point. Old points stay old after a rest.
+        var long = (0..<512).map { CGPoint(x: CGFloat($0) * 3, y: 0) }
+        stroke = SwipeTrailStroke()
+        stroke.update(Array(long[..<500]), at: 1)
+        stroke.update(long, at: 2)
+        long = stride(from: 0, to: 512, by: 2).map { long[$0] } + [CGPoint(x: 0, y: 40)]
+        stroke.update(long, at: 9)
+        XCTAssertEqual(stroke.samples.map(\.point), long)
+        XCTAssertEqual(stroke.samples.filter { $0.time == 9 }.map(\.point), [CGPoint(x: 0, y: 40)])
+        XCTAssertEqual(stroke.samples[249].time, 1)
+        XCTAssertEqual(stroke.samples[250].time, 2)
+
+        // One batch can cross the thinning limit partway through.
+        stroke = SwipeTrailStroke()
+        stroke.update(Array(long[..<101]), at: 1)
+        let thinned = stride(from: 0, to: 120, by: 2).map { long[$0] } + [long[130]]
+        stroke.update(thinned, at: 2)
+        XCTAssertEqual(stroke.samples.map(\.point), thinned)
+        XCTAssertEqual(stroke.samples.filter { $0.time == 1 }.count, 51)
+
+        // Another stroke never joins onto the old one.
+        stroke.update([CGPoint(x: 5, y: 50)], at: 10)
+        XCTAssertEqual(stroke.samples.map(\.point), [CGPoint(x: 5, y: 50)])
+    }
+
+    @MainActor
+    func testSwipeTrailFadesBehindFinger() throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduce Motion keeps the whole trail")
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        let trail = SwipeTrail()
+        let source = ObjectIdentifier(view)
+        let points = (0...18).map { CGPoint(x: 10 + CGFloat($0) * 10, y: 20) }
+        // Stroke for 0.9 s so the start is already older than the trail's lifetime.
+        let start = CACurrentMediaTime()
+        for index in points.indices {
+            trail.draw(Array(points[...index]), for: source, over: view, at: start + Double(index) * 0.05)
+        }
+
+        func alpha(atX x: Int) -> CGFloat {
+            var pixels = [UInt8](repeating: 0, count: 200 * 40 * 4)
+            let context = CGContext(data: &pixels, width: 200, height: 40, bitsPerComponent: 8, bytesPerRow: 800,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            view.layer.render(in: context)
+            return CGFloat(pixels[20 * 800 + x * 4 + 3]) / 255
+        }
+        XCTAssertEqual(alpha(atX: 188), 0.78, accuracy: 0.02)
+        XCTAssertEqual(alpha(atX: 20), 0)
+        let fading = [170, 150, 130, 110, 90].map(alpha)
+        XCTAssertEqual(fading, fading.sorted(by: >))
+        XCTAssertGreaterThan(fading[0], fading[4] + 0.3)
+        XCTAssertGreaterThan(fading[4], 0)
+
+        // A resting finger's trail keeps fading, then returns when it moves again.
+        XCTAssertFalse(trail.render(at: start + 0.9 + SwipeTrail.lifetime))
+        XCTAssertEqual(alpha(atX: 188), 0)
+        trail.draw(points + [CGPoint(x: 195, y: 20)], for: source, over: view, at: start + 3)
+        XCTAssertGreaterThan(alpha(atX: 194), 0.7)
+        XCTAssertEqual(alpha(atX: 150), 0)
+        trail.clear(animated: false)
+        XCTAssertEqual(alpha(atX: 194), 0)
+    }
+
+    func testSwipeTrailTrimmingStaysOnTheFullCurve() throws {
+        // Sparse points with sharp corners, where smoothing each trimmed piece alone would drift.
+        let corners = [CGPoint(x: 10, y: 10), CGPoint(x: 70, y: 110), CGPoint(x: 130, y: 10),
+                       CGPoint(x: 190, y: 110), CGPoint(x: 100, y: 60)]
+        var stroke = SwipeTrailStroke()
+        for index in corners.indices { stroke.update(Array(corners[...index]), at: Double(index)) }
+        let full = try XCTUnwrap(SwipeTrailStroke.path(of: stroke.curve, after: -1))
+        let allowed = full.copy(strokingWithWidth: 1, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        for step in 0..<40 {
+            let path = try XCTUnwrap(SwipeTrailStroke.path(of: stroke.curve, after: Double(step) / 10))
+            XCTAssertEqual(path.currentPoint, corners.last)
+            // Fine dashes put points all along the trimmed curve.
+            path.copy(dashingWithPhase: 0, lengths: [2, 2]).applyWithBlock { element in
+                let type = element.pointee.type
+                guard type == .moveToPoint || type == .addQuadCurveToPoint || type == .addCurveToPoint else { return }
+                let point = element.pointee.points[type == .moveToPoint ? 0 : type == .addQuadCurveToPoint ? 1 : 2]
+                XCTAssertTrue(allowed.contains(point), "\(point) left the curve at step \(step)")
+            }
+        }
+    }
+
+    /// Reproduces a swipe whose lift never reaches the keyboard, then types on other keys.
+    @MainActor
+    func testLostSwipeTouchDoesNotBlockOtherKeys() throws {
+        func center(_ letter: String, _ keyboard: KeyboardView) -> CGPoint {
+            let frame = button(.text(letter), in: keyboard).frame
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        func trailVisible(_ keyboard: KeyboardView) -> Bool {
+            keyboard.layer.sublayers?.contains {
+                $0.name == "swipeTrail" && $0.opacity > 0
+            } ?? false
+        }
+        func swipeTo(_ keyboard: KeyboardView, time: TimeInterval, alongside others: Set<UITouch> = [],
+                     touch: StubTouch? = nil) {
+            let start = center("t", keyboard), end = center("o", keyboard)
+            let touch = touch ?? StubTouch(view: keyboard, point: start)
+            let key = button(.text("t"), in: keyboard)
+            send(touch, .began, to: key, at: start, time: time, alongside: others)
+            slide(touch, on: key, to: end, from: time, alongside: others)
+            send(touch, .ended, to: key, at: end, time: time + 0.06, alongside: others)
+        }
+
+        for fromGap in [false, true] {
+            let host = MockKeyboardHost()
+            host.capitalization = .none
+            let keyboard = makeKeyboard(width: 801, height: 237, host: host)
+            keyboard.startEditing()
+            let m = center("m", keyboard), n = center("n", keyboard)
+            let origin = fromGap ? CGPoint(x: keyboard.bounds.midX, y: center("t", keyboard).y) : m
+            let owner: UIView = fromGap ? keyboard : button(.text("m"), in: keyboard)
+
+            func strandSwipe() -> StubTouch {
+                keyboard.startEditing()
+                host.beforeCursor = ""
+                let touch = StubTouch(view: keyboard, point: origin)
+                send(touch, .began, to: owner, at: origin, time: 1)
+                slide(touch, on: owner, to: n, from: 1)
+                XCTAssertTrue(trailVisible(keyboard))
+                return touch
+            }
+
+            // The lift was dropped, and the touch is gone from later events.
+            let ended = strandSwipe()
+            ended.stubPhase = .ended
+            swipeTo(keyboard, time: 1.3)
+            XCTAssertEqual(host.beforeCursor, "to")
+            XCTAssertFalse(trailVisible(keyboard))
+
+            // UIKit reuses the lost UITouch for the next finger.
+            let reused = strandSwipe()
+            swipeTo(keyboard, time: 1.3, touch: reused)
+            XCTAssertEqual(host.beforeCursor, "to")
+            XCTAssertFalse(trailVisible(keyboard))
+
+            // iOS still lists the touch as down long after it went quiet.
+            let stationary = strandSwipe()
+            stationary.stubPhase = .stationary
+            swipeTo(keyboard, time: 4, alongside: [stationary])
+            XCTAssertEqual(host.beforeCursor, "to")
+            XCTAssertFalse(trailVisible(keyboard))
+
+            // Later taps arrive as moves of the stuck touch. They type instead of joining the swipe.
+            let merged = strandSwipe()
+            send(merged, .moved, to: owner, at: center("p", keyboard), time: 2)
+            XCTAssertFalse(trailVisible(keyboard))
+            send(merged, .moved, to: owner, at: center("u", keyboard), time: 3)
+            XCTAssertFalse(trailVisible(keyboard))
+            send(merged, .ended, to: owner, at: center("u", keyboard), time: 3.1)
+            XCTAssertEqual(host.beforeCursor, "pu")
+
+            // The first report after the stuck touch is a lift somewhere else.
+            let lifted = strandSwipe()
+            send(lifted, .ended, to: owner, at: center("p", keyboard), time: 2)
+            XCTAssertFalse(trailVisible(keyboard))
+            XCTAssertEqual(host.beforeCursor, "p")
+
+            // The jump hides behind an ordinary sample in the same coalesced batch.
+            let batched = strandSwipe()
+            let near = StubTouch(view: keyboard, point: CGPoint(x: n.x - 4, y: n.y))
+            near.stubTimestamp = 1.06
+            batched.pointInReference = center("p", keyboard)
+            batched.stubTimestamp = 2
+            batched.stubPhase = .moved
+            let batch = TimedEvent([batched], at: 2)
+            batch.samples = [near, batched]
+            owner.touchesMoved([batched], with: batch)
+            XCTAssertFalse(trailVisible(keyboard))
+
+            // A paused swipe moves in the same event that lands a second thumb.
+            let resumed = strandSwipe()
+            resumed.stubPhase = .moved
+            resumed.stubTimestamp = 5
+            swipeTo(keyboard, time: 5, alongside: [resumed])
+            XCTAssertTrue(trailVisible(keyboard))
+
+            // A second thumb landing mid-swipe leaves a live swipe alone, as does a pause.
+            let live = strandSwipe()
+            live.stubPhase = .stationary
+            swipeTo(keyboard, time: 1.3, alongside: [live])
+            XCTAssertTrue(trailVisible(keyboard))
+            send(live, .moved, to: owner, at: CGPoint(x: n.x - 12, y: n.y), time: 6)
+            XCTAssertTrue(trailVisible(keyboard))
+
+            keyboard.cancelActiveTouches()
+            XCTAssertFalse(trailVisible(keyboard))
+
+            // A second finger's stroke on the same key is checked on both moves and lifts.
+            for phase in [UITouch.Phase.moved, .ended] {
+                host.beforeCursor = ""
+                let mKey = button(.text("m"), in: keyboard)
+                let resting = StubTouch(view: keyboard, point: m)
+                send(resting, .began, to: mKey, at: m, time: 1)
+                resting.stubPhase = .stationary
+                let second = StubTouch(view: keyboard, point: m)
+                send(second, .began, to: mKey, at: m, time: 1.1, alongside: [resting])
+                slide(second, on: mKey, to: n, from: 1.1, alongside: [resting])
+                XCTAssertTrue(trailVisible(keyboard))
+                send(second, phase, to: mKey, at: center("p", keyboard), time: 2, alongside: [resting])
+                XCTAssertFalse(trailVisible(keyboard))
+                XCTAssertEqual(host.beforeCursor, phase == .ended ? "p" : "")
+                keyboard.cancelActiveTouches()
+            }
+
+            // The next finger swipes from the split between the keys. UIKit still sends it to M.
+            host.beforeCursor = ""
+            let mKey = button(.text("m"), in: keyboard)
+            let lost = StubTouch(view: keyboard, point: m, owner: mKey)
+            send(lost, .began, to: mKey, at: m, time: 1)
+            keyboard.cancelActiveTouches()
+            let gap = CGPoint(x: keyboard.bounds.midX, y: center("t", keyboard).y)
+            XCTAssertIdentical(keyboard.hitTest(gap, with: nil), keyboard)
+            send(lost, .moved, to: mKey, at: gap, time: 1.2)
+            XCTAssertFalse(trailVisible(keyboard))
+            slide(lost, on: mKey, to: center("o", keyboard), from: 1.2)
+            XCTAssertTrue(trailVisible(keyboard))
+            send(lost, .ended, to: mKey, at: center("o", keyboard), time: 1.26)
+            XCTAssertFalse(trailVisible(keyboard))
+            XCTAssertNotEqual(host.beforeCursor, "")
+
+            // Space cursor drags may pause. The finger then moves on from where it rested.
+            let space = button(.space, in: keyboard)
+            let cap = space.capFrameInSuperview
+            let start = CGPoint(x: cap.minX + 20, y: cap.maxY - 4)
+            let drag = StubTouch(view: keyboard, point: start)
+            host.beforeCursor = ""
+            host.cursorMoves.removeAll()
+            send(drag, .began, to: space, at: start, time: 1)
+            slide(drag, on: space, to: CGPoint(x: start.x + 40, y: start.y), from: 1)
+            let moves = host.cursorMoves.count
+            XCTAssertGreaterThan(moves, 0)
+            slide(drag, on: space, to: CGPoint(x: start.x + 160, y: start.y), from: 2)
+            XCTAssertGreaterThan(host.cursorMoves.count, moves)
+            send(drag, .ended, to: space, at: CGPoint(x: start.x + 160, y: start.y), time: 2.1)
+            XCTAssertEqual(host.beforeCursor, "")
+        }
+    }
+
+    /// UIKit misses a lift, then reports the next fingers as moves of the old touch, still sent
+    /// to the key the first finger pressed. Recorded on iOS 27 by replaying touches without a lift.
+    @MainActor
+    func testTapsReportedThroughALostTouchTypeTheirOwnKeys() throws {
+        let host = MockKeyboardHost()
+        host.capitalization = .none
+        let keyboard = makeKeyboard(width: 390, height: 255, host: host)
+        func center(_ key: Key) -> CGPoint {
+            let frame = button(key, in: keyboard).frame
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        /// Presses a key and loses its lift. Returns the touch and the view UIKit keeps sending it to.
+        func strand(_ key: Key, text: String = "") -> (touch: StubTouch, owner: KeyButton) {
+            keyboard.cancelActiveTouches()
+            keyboard.startEditing()
+            host.beforeCursor = text
+            host.cursorMoves.removeAll()
+            let owner = button(key, in: keyboard)
+            let touch = StubTouch(view: keyboard, point: center(key))
+            send(touch, .began, to: owner, at: center(key), time: 1)
+            return (touch, owner)
+        }
+
+        // One lost lift during fast typing. This used to swipe from M to A.
+        var (touch, owner) = strand(.text("m"))
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.12)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.2)
+        XCTAssertEqual(host.beforeCursor, "ma")
+
+        // The touch never lifts, so every tap in a burst is one of its moves.
+        (touch, owner) = strand(.text("m"))
+        for (index, letter) in ["p", "a", "l", "m"].enumerated() {
+            send(touch, .moved, to: owner, at: center(.text(letter)), time: 1.12 + 0.12 * Double(index))
+        }
+        send(touch, .ended, to: owner, at: center(.text("m")), time: 1.6)
+        XCTAssertEqual(host.beforeCursor, "mpalm")
+
+        // The next tap was so short that only its lift arrives.
+        (touch, owner) = strand(.text("m"))
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.12)
+        XCTAssertEqual(host.beforeCursor, "ma")
+
+        // The other thumb lands within a frame or two.
+        (touch, owner) = strand(.text("m"))
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.02)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.08)
+        XCTAssertEqual(host.beforeCursor, "ma")
+
+        // The old finger shifts a little just before it lifts, which leaves almost no gap.
+        (touch, owner) = strand(.text("m"))
+        let shifted = CGPoint(x: center(.text("m")).x + 3, y: center(.text("m")).y)
+        send(touch, .moved, to: owner, at: shifted, time: 1.08)
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.1)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.18)
+        XCTAssertEqual(host.beforeCursor, "ma")
+
+        // A tap stuck for a while is stale, so only the new key types.
+        (touch, owner) = strand(.text("m"))
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 4)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 4.08)
+        XCTAssertEqual(host.beforeCursor, "a")
+
+        // The keyboard closed while the touch was down, then opened again.
+        (touch, owner) = strand(.text("m"))
+        keyboard.cancelActiveTouches()
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.5)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.58)
+        XCTAssertEqual(host.beforeCursor, "a")
+
+        // The next finger swipes a word.
+        (touch, owner) = strand(.text("m"))
+        keyboard.cancelActiveTouches()
+        send(touch, .moved, to: owner, at: center(.text("t")), time: 1.2)
+        slide(touch, on: owner, to: center(.text("o")), from: 1.2)
+        send(touch, .ended, to: owner, at: center(.text("o")), time: 1.26)
+        XCTAssertEqual(host.beforeCursor, "to")
+
+        // Space and Shift lose lifts too. A stuck Space used to drag the cursor.
+        (touch, owner) = strand(.space, text: "x")
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.12)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.2)
+        XCTAssertEqual(host.beforeCursor, "x a")
+        XCTAssertTrue(host.cursorMoves.isEmpty)
+
+        (touch, owner) = strand(.shift, text: "x ")
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.12)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.2)
+        XCTAssertEqual(host.beforeCursor, "x A")
+
+        // Delete already ran when it was pressed.
+        (touch, owner) = strand(.backspace, text: "xy")
+        XCTAssertEqual(host.beforeCursor, "x")
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.12)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.2)
+        XCTAssertEqual(host.beforeCursor, "xa")
+
+        // A stalled main thread delivers several fingers in one event, starting with the old one.
+        func batch(_ touch: StubTouch, _ points: [(CGPoint, TimeInterval)]) -> TimedEvent {
+            let event = TimedEvent([touch], at: points.last!.1)
+            event.samples = points.map { point, time in
+                let sample = StubTouch(view: keyboard, point: point)
+                sample.stubTimestamp = time
+                return sample
+            }
+            touch.pointInReference = points.last!.0
+            touch.stubTimestamp = points.last!.1
+            return event
+        }
+        let t = center(.text("t")), o = center(.text("o"))
+        let swipe = (0...10).map { step in
+            (CGPoint(x: t.x + (o.x - t.x) * CGFloat(step) / 10, y: t.y), 1.2 + 0.01 * Double(step))
+        }
+        for phase in [UITouch.Phase.moved, .ended] {
+            (touch, owner) = strand(.text("m"))
+            keyboard.cancelActiveTouches()
+            touch.stubPhase = phase
+            let event = batch(touch, [(center(.text("m")), 1.05)] + swipe)
+            if phase == .moved {
+                owner.touchesMoved([touch], with: event)
+                send(touch, .ended, to: owner, at: o, time: 1.31)
+            } else {
+                owner.touchesEnded([touch], with: event)
+            }
+            XCTAssertEqual(host.beforeCursor, "to")
+
+            (touch, owner) = strand(.text("m"))
+            touch.stubPhase = phase
+            let taps = batch(touch, [(center(.text("p")), 1.12), (center(.text("a")), 1.24), (center(.text("l")), 1.36)])
+            if phase == .moved {
+                owner.touchesMoved([touch], with: taps)
+                send(touch, .ended, to: owner, at: center(.text("l")), time: 1.4)
+            } else {
+                owner.touchesEnded([touch], with: taps)
+            }
+            XCTAssertEqual(host.beforeCursor, "mpal")
+        }
+
+        // The old finger swiped before the new one landed, all in one event. The swipe is dropped.
+        (touch, owner) = strand(.text("t"))
+        touch.stubPhase = .moved
+        owner.touchesMoved([touch], with: batch(touch, swipe.map { ($0.0, $0.1 - 0.19) } + [(center(.text("a")), 1.3)]))
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.38)
+        XCTAssertEqual(host.beforeCursor, "a")
+
+        // A small slide on Space is still a tap, and a longer one moves the cursor.
+        for (distance, expected) in [(20.0, "x a"), (40.0, "xa")] {
+            (touch, owner) = strand(.space, text: "x")
+            touch.stubPhase = .moved
+            let slide = (0...10).map { step in
+                (CGPoint(x: center(.space).x + distance * Double(step) / 10, y: center(.space).y), 1.01 + 0.01 * Double(step))
+            }
+            owner.touchesMoved([touch], with: batch(touch, slide + [(center(.text("a")), 1.3)]))
+            XCTAssertEqual(host.cursorMoves.isEmpty, distance < 28)
+            host.beforeCursor = distance < 28 ? host.beforeCursor : "x"
+            send(touch, .ended, to: owner, at: center(.text("a")), time: 1.38)
+            XCTAssertEqual(host.beforeCursor, expected)
+        }
+
+        // A second finger that slid off Space before its lift was lost types nothing. Swipes can't
+        // start on the lower half of Space.
+        let onSpace = CGPoint(x: center(.space).x, y: button(.space, in: keyboard).frame.maxY - 4)
+        for (end, expected) in [(CGPoint(x: onSpace.x, y: onSpace.y - 90), "x a"), (onSpace, "x. a")] {
+            (touch, owner) = strand(.space, text: "x")
+            let second = StubTouch(view: keyboard, point: onSpace)
+            send(second, .began, to: owner, at: onSpace, time: 1.05, alongside: [touch])
+            slide(second, on: owner, to: end, from: 1.05, alongside: [touch])
+            send(touch, .ended, to: owner, at: center(.space), time: 1.11, alongside: [second])
+            send(second, .moved, to: owner, at: center(.text("a")), time: 1.3)
+            send(second, .ended, to: owner, at: center(.text("a")), time: 1.38)
+            XCTAssertEqual(host.beforeCursor, expected)
+        }
+
+        // Dictate and Globe need a touch of their own.
+        for key in [Key.voice, .globe] {
+            let control = button(key, in: keyboard)
+            (touch, owner) = strand(.text("m"))
+            send(touch, .moved, to: owner, at: center(key), time: 1.12)
+            XCTAssertFalse(control.isHighlighted || control.isTracking, "\(key)")
+            send(touch, .ended, to: owner, at: center(key), time: 1.2)
+            XCTAssertEqual(host.beforeCursor, "m")
+        }
+
+        // Two fingers on M lift in one event. Letters keep the order the fingers landed in, whether
+        // the finger on P shows up in that event or an earlier one.
+        for (recovered, landsEarly) in [(0, false), (1, false), (0, true), (1, true)] {
+            (touch, owner) = strand(.text("m"))
+            let second = StubTouch(view: keyboard, point: center(.text("m")))
+            send(second, .began, to: owner, at: center(.text("m")), time: 1.02, alongside: [touch])
+            let fingers = [touch, second]
+            if landsEarly {
+                send(fingers[recovered], .moved, to: owner, at: center(.text("p")), time: 1.12,
+                     alongside: [fingers[1 - recovered]])
+            }
+            fingers[recovered].pointInReference = center(.text("p"))
+            for finger in fingers {
+                finger.stubPhase = .ended
+                finger.stubTimestamp = 1.2
+            }
+            owner.touchesEnded(Set(fingers), with: TimedEvent(Set(fingers), at: 1.2))
+            XCTAssertEqual(host.beforeCursor, "mmp")
+        }
+
+        // Both fingers on M lose their lifts. The next two land in either order and lift together.
+        for (first, second, expected) in [(1.12, 1.1, "mmap"), (1.1, 1.12, "mmpa")] {
+            (touch, owner) = strand(.text("m"))
+            let other = StubTouch(view: keyboard, point: center(.text("m")))
+            send(other, .began, to: owner, at: center(.text("m")), time: 1.02, alongside: [touch])
+            let event = TimedEvent([touch, other], at: 1.2)
+            for (finger, letter, landing) in [(touch, "p", first), (other, "a", second)] {
+                let sample = StubTouch(view: keyboard, point: center(.text(letter)))
+                sample.stubTimestamp = landing
+                event.samplesByTouch[ObjectIdentifier(finger)] = [sample]
+                finger.pointInReference = center(.text(letter))
+                finger.stubPhase = .ended
+                finger.stubTimestamp = 1.2
+            }
+            owner.touchesEnded([touch, other], with: event)
+            XCTAssertEqual(host.beforeCursor, expected)
+        }
+
+        // A finger that still reports once the symbol shows was holding. Without a report, the
+        // symbol may only show because the lift was lost.
+        for (lastMove, expected) in [(1.4, "?a"), (1.1, "ma")] {
+            (touch, owner) = strand(.text("m"))
+            owner.showAlternate("?")
+            let rolled = CGPoint(x: center(.text("m")).x + 1, y: center(.text("m")).y)
+            send(touch, .moved, to: owner, at: rolled, time: lastMove)
+            send(touch, .moved, to: owner, at: center(.text("a")), time: 1.6)
+            send(touch, .ended, to: owner, at: center(.text("a")), time: 1.68)
+            XCTAssertEqual(host.beforeCursor, expected)
+        }
+        let rows = try XCTUnwrap(Key.text(".").alternatePicker)
+        (touch, owner) = strand(.text("."))
+        owner.showPicker(rows)
+        send(touch, .ended, to: owner, at: center(.text(".")), time: 1.5)
+        let picked = try XCTUnwrap(host.beforeCursor)
+        XCTAssertFalse([".", ""].contains(picked))
+        (touch, owner) = strand(.text("."))
+        owner.showPicker(rows)
+        send(touch, .moved, to: owner, at: CGPoint(x: center(.text(".")).x + 1, y: center(.text(".")).y), time: 1.4)
+        send(touch, .moved, to: owner, at: center(.text("a")), time: 1.6)
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.68)
+        XCTAssertEqual(host.beforeCursor, picked + "a")
+
+        // The finger slid to another symbol, and a stalled event holds both the slide and the next tap.
+        let toSymbol = (0...10).map { step in
+            (CGPoint(x: center(.text(".")).x - 5 * CGFloat(step), y: center(.text(".")).y), 1.4 + 0.01 * Double(step))
+        }
+        (touch, owner) = strand(.text("."))
+        owner.showPicker(rows)
+        touch.stubPhase = .moved
+        owner.touchesMoved([touch], with: batch(touch, toSymbol))
+        send(touch, .ended, to: owner, at: toSymbol.last!.0, time: 1.52)
+        let slidTo = try XCTUnwrap(host.beforeCursor)
+        XCTAssertFalse([".", "", picked].contains(slidTo))
+        (touch, owner) = strand(.text("."))
+        owner.showPicker(rows)
+        touch.stubPhase = .moved
+        owner.touchesMoved([touch], with: batch(touch, toSymbol + [(center(.text("a")), 1.7)]))
+        send(touch, .ended, to: owner, at: center(.text("a")), time: 1.78)
+        XCTAssertEqual(host.beforeCursor, slidTo + "a")
+
+        // The keyboard follows each touch afresh once it has lifted.
+        (touch, owner) = strand(.text("m"))
+        send(touch, .ended, to: owner, at: center(.text("m")), time: 1.08)
+        XCTAssertEqual(host.beforeCursor, "m")
+    }
+
+    /// Swipes that pause, stall or start near a screen edge still belong to one finger.
+    @MainActor
+    func testPausedAndStalledSwipesStayWithOneFinger() throws {
+        let host = MockKeyboardHost()
+        host.capitalization = .none
+        let keyboard = makeKeyboard(width: 390, height: 255, host: host)
+        func center(_ letter: String) -> CGPoint {
+            let frame = button(.text(letter), in: keyboard).frame
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        let start = center("t"), end = center("o"), key = button(.text("t"), in: keyboard)
+        let middle = CGPoint(x: (start.x + end.x) / 2, y: start.y)
+
+        keyboard.startEditing()
+        let paused = StubTouch(view: keyboard, point: start)
+        send(paused, .began, to: key, at: start, time: 1)
+        slide(paused, on: key, to: middle, from: 1)
+        slide(paused, on: key, to: end, from: 3)
+        send(paused, .ended, to: key, at: end, time: 3.06)
+        XCTAssertEqual(host.beforeCursor, "to")
+
+        keyboard.startEditing()
+        host.beforeCursor = ""
+        let stalled = StubTouch(view: keyboard, point: start)
+        send(stalled, .began, to: key, at: start, time: 5)
+        let samples = (1...30).map { step in
+            let sample = StubTouch(view: keyboard, point: CGPoint(
+                x: start.x + (end.x - start.x) * CGFloat(step) / 30, y: start.y))
+            sample.stubTimestamp = 5 + 0.01 * Double(step)
+            return sample
+        }
+        stalled.stubPhase = .moved
+        stalled.pointInReference = end
+        stalled.stubTimestamp = 5.3
+        let batch = TimedEvent([stalled], at: 5.3)
+        batch.samples = samples
+        key.touchesMoved([stalled], with: batch)
+        send(stalled, .ended, to: key, at: end, time: 5.31)
+        XCTAssertEqual(host.beforeCursor, "to")
+
+        // iOS holds back a touch near a screen edge, then delivers its first move or its lift in the
+        // landing's event, without the samples in between. That event may list the landing or nothing.
+        for (phase, listsLanding) in [(UITouch.Phase.moved, true), (.moved, false), (.ended, true), (.ended, false)] {
+            keyboard.startEditing()
+            host.beforeCursor = ""
+            let landing = StubTouch(view: keyboard, point: start)
+            landing.stubTimestamp = 8
+            let held = StubTouch(view: keyboard, point: start)
+            send(held, .began, to: key, at: start, time: 8)
+            held.stubPhase = phase
+            held.pointInReference = phase == .moved ? middle : end
+            held.stubTimestamp = 8.1
+            let release = TimedEvent([held], at: 8)
+            release.samples = listsLanding ? [landing] : nil
+            if phase == .moved {
+                key.touchesMoved([held], with: release)
+                slide(held, on: key, to: end, from: 8.1)
+                send(held, .ended, to: key, at: end, time: 8.16)
+            } else {
+                key.touchesEnded([held], with: release)
+            }
+            XCTAssertEqual(host.beforeCursor, "to")
+        }
+    }
+
+    @MainActor
     func testSameEventRolloverPreservesEndingTouchAndSecondarySpaceCursorDrag() throws {
         final class StubEvent: UIEvent {
             var stubTouches: Set<UITouch>
@@ -4033,6 +5171,49 @@ final class UserDictionaryTests: XCTestCase {
         reloaded.removeAll()
         XCTAssertTrue(reloaded.words.isEmpty)
         XCTAssertTrue(UserDictionary(defaults: defaults, syncShared: false).words.isEmpty)
+    }
+
+    @MainActor
+    func testTwoLetterFixRequiresContextAndABoundaryTap() throws {
+        let (dictionary, defaults, suite) = try makeIsolatedDictionary()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = Completions(userDictionary: dictionary)
+        func context(_ text: String) throws -> WordContext {
+            try XCTUnwrap(WordContext(before: text, after: "", selected: false, shift: .off))
+        }
+        let keys: [(Character, CGPoint)] = Array("qwertyuiop").enumerated().map {
+            ($0.element, CGPoint(x: $0.offset * 40, y: 0))
+        }
+        let map = KeyboardKeyMap(pitch: 40, rowHeight: 48, keys: keys)
+        let centered = [keys[4].1, keys[9].1]
+        // Two points inside P, just across its boundary with O.
+        let edge = [keys[4].1, CGPoint(x: 342, y: 0)]
+        let typo = try context("I want tp")
+        XCTAssertEqual(engine.correction(for: typo, tapPoints: edge, keyMap: map), "to")
+        let strip = engine.suggestions(for: typo, autoCorrect: true, tapPoints: edge, keyMap: map)
+        XCTAssertEqual(strip.autoCorrectIndex.map { strip.words[$0] }, "to")
+        let manual = engine.suggestions(for: typo, autoCorrect: false, tapPoints: edge, keyMap: map)
+        XCTAssertTrue(manual.words.contains("to"))
+        XCTAssertNil(manual.autoCorrectIndex)
+        XCTAssertNil(engine.correction(for: typo))
+        XCTAssertNil(engine.correction(for: typo, tapPoints: centered, keyMap: map))
+
+        // Locking Shift after the last letter should style the Space
+        // replacement exactly like the suggestion a person can tap.
+        let locked = try XCTUnwrap(WordContext(before: "I want tp", after: "", selected: false, shift: .locked))
+        XCTAssertEqual(engine.correction(for: locked, tapPoints: edge, keyMap: map), "TO")
+        let lockedStrip = engine.suggestions(for: locked, autoCorrect: true, tapPoints: edge, keyMap: map)
+        XCTAssertEqual(lockedStrip.autoCorrectIndex.map { lockedStrip.words[$0] }, "TO")
+        let lockedManual = engine.suggestions(for: locked, autoCorrect: false, tapPoints: edge, keyMap: map)
+        XCTAssertTrue(lockedManual.words.contains("TO"))
+
+        for before in ["tp", "I want TP", "I want Tp", "tp is my abbreviation. I want tp"] {
+            XCTAssertNil(engine.correction(for: try context(before), tapPoints: edge, keyMap: map), before)
+        }
+        let realWord = [CGPoint(x: 182, y: 0), keys[8].1]
+        XCTAssertNil(engine.correction(for: try context("I want yo"), tapPoints: realWord, keyMap: map))
+        XCTAssertTrue(dictionary.add("tp"))
+        XCTAssertNil(engine.correction(for: typo, tapPoints: edge, keyMap: map))
     }
 
     @MainActor
@@ -7097,6 +8278,580 @@ final class DictationTests: XCTestCase {
     }
 }
 
+@MainActor
+final class SwipeEditingTests: XCTestCase {
+    private func makeSwipeKeyboard(_ host: any KeyboardHost, autoCorrect: Bool = true,
+                                   learning: PhraseLearning = PhraseLearning()) -> KeyboardView {
+        _ = SwipeLexicon.shared
+        var preferences = KeyboardPreferences()
+        preferences.theme = .adaptive
+        preferences.autoCorrect = autoCorrect
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266), userDictionary: .shared,
+                                    phraseLearning: learning, loadPreferences: { preferences })
+        keyboard.applyTheme(.classic)
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        keyboard.startEditing()
+        return keyboard
+    }
+
+    private func press(_ keys: Key..., in keyboard: KeyboardView) throws {
+        for key in keys {
+            keyboard.layoutIfNeeded()
+            let button = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == key })
+            button.onPress?(key, nil)
+        }
+    }
+
+    private func swipe(_ word: String, in keyboard: KeyboardView) throws {
+        keyboard.layoutIfNeeded()
+        let buttons = keyboard.subviews.compactMap { $0 as? KeyButton }
+        var points = [CGPoint]()
+        for letter in word {
+            let frame = try XCTUnwrap(buttons.first { $0.key == .text(String(letter)) }?.frame)
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            if let last = points.last {
+                points += [0.25, 0.5, 0.75].map {
+                    CGPoint(x: last.x + (point.x - last.x) * $0, y: last.y + (point.y - last.y) * $0)
+                }
+            }
+            points.append(point)
+        }
+        XCTAssertTrue(keyboard.commitSwipe(points), "Swiping \(word)")
+    }
+
+    /// Types a character from whichever layer has it.
+    private func type(_ character: String, in keyboard: KeyboardView) throws {
+        keyboard.layoutIfNeeded()
+        if !keyboard.subviews.contains(where: { ($0 as? KeyButton)?.key == .text(character) }) {
+            try press(.symbols, in: keyboard)
+        }
+        try press(.text(character), in: keyboard)
+    }
+
+    private final class CursorHost: KeyboardHost {
+        private var before = "", after = ""
+        var marked: String { before + "|" + after }
+        var beforeCursor: String? { before }
+        var afterCursor: String? { after }
+        var hasSelection: Bool { false }
+        var capitalization: UITextAutocapitalizationType { .sentences }
+        var smartPeriod: Bool { true }
+        var allowsCorrection: Bool { true }
+        var returnType: UIReturnKeyType { .default }
+        var isPreview: Bool { true }
+        var hasFullAccess: Bool { true }
+        func set(_ before: String, _ after: String) { (self.before, self.after) = (before, after) }
+        func applyKeyboardSize(_ preferences: KeyboardPreferences) {}
+        func dismissKeyboard() {}
+        func configureGlobe(_ button: UIControl) {}
+        func apply(_ edit: TypingState.Edit) {
+            switch edit {
+            case .insert(let text): before += text
+            case .delete: before = String(before.dropLast())
+            case .replaceSpaceWithPeriod: before = before.dropLast() + ". "
+            }
+        }
+        func moveCursor(by offset: Int) {
+            let text = before + after
+            let position = before.count + offset
+            set(String(text.prefix(position)), String(text.dropFirst(position)))
+        }
+    }
+
+    func testSwipeCorrectsTheWordTypedBeforeIt() throws {
+        let host = MockKeyboardHost()
+        let keyboard = makeSwipeKeyboard(host)
+        host.beforeCursor = "Now "
+        keyboard.sync(cursorMoved: true)
+        try press(.text("i"), in: keyboard)
+        try swipe("have", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now I have")
+
+        // The same tap between two swipes gets a space on each side.
+        try press(.text("i"), in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now I have i")
+        try swipe("think", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now I have I think")
+
+        // Other corrections apply too, and Delete can still bring back the typed spelling.
+        host.beforeCursor = "Now "
+        keyboard.sync(cursorMoved: true)
+        try press(.text("t"), .text("e"), .text("h"), in: keyboard)
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now the water")
+        try press(.backspace, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now the ")
+        try press(.backspace, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now teh")
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now teh water")
+    }
+
+    func testSwipeLeavesThePreviousWordAloneWhenCorrectionIsOff() throws {
+        let host = MockKeyboardHost()
+        let literal = makeSwipeKeyboard(host, autoCorrect: false)
+        host.beforeCursor = "Now "
+        literal.sync(cursorMoved: true)
+        try press(.text("i"), in: literal)
+        try swipe("have", in: literal)
+        XCTAssertEqual(host.beforeCursor, "Now i have")
+
+        // A field can turn correction off as well.
+        let keyboard = makeSwipeKeyboard(host)
+        host.allowsCorrection = false
+        host.beforeCursor = "Now "
+        keyboard.sync(cursorMoved: true)
+        try press(.text("i"), in: keyboard)
+        try swipe("have", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now i have")
+
+        // A stroke that decodes to nothing must not change the text.
+        host.allowsCorrection = true
+        host.beforeCursor = "Now i"
+        keyboard.sync(cursorMoved: true)
+        XCTAssertFalse(keyboard.commitSwipe([]))
+        XCTAssertEqual(host.beforeCursor, "Now i")
+    }
+
+    func testDeletingASwipedWordKeepsTheSpaceBeforeIt() throws {
+        let host = MockKeyboardHost()
+        let keyboard = makeSwipeKeyboard(host)
+        try swipe("hello", in: keyboard)
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello water")
+        try press(.backspace, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello ")
+
+        // The next swipe reuses the space, and so does a tapped letter.
+        try swipe("think", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello think")
+        try press(.backspace, .text("w"), in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello w")
+
+        // After the word is gone, Delete goes back to one character at a time.
+        try press(.backspace, in: keyboard)
+        try swipe("water", in: keyboard)
+        try press(.backspace, .backspace, .backspace, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hell")
+
+        // A deleted sentence opener is still a sentence opener.
+        host.beforeCursor = "Hello."
+        keyboard.sync(cursorMoved: true)
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello. Water")
+        try press(.backspace, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello. ")
+        try swipe("think", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello. Think")
+    }
+
+    func testShiftAfterASwipeStillStartsANewWord() throws {
+        let host = MockKeyboardHost()
+        let keyboard = makeSwipeKeyboard(host)
+        try swipe("hello", in: keyboard)
+        try press(.shift, .text("i"), in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello I")
+
+        try swipe("think", in: keyboard)
+        try press(.symbols, .letters, .text("w"), in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello I think w")
+        try press(.backspace, in: keyboard)
+        try swipe("water", in: keyboard)
+        try press(.shift, .backspace, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello I think ")
+    }
+
+    func testSwipingBeforeAWordSpacesBothSides() throws {
+        let host = CursorHost()
+        let keyboard = makeSwipeKeyboard(host)
+        host.set("Hello ", "water")
+        keyboard.sync(cursorMoved: true)
+        try swipe("think", in: keyboard)
+        XCTAssertEqual(host.marked, "Hello think| water")
+        try swipe("have", in: keyboard)
+        XCTAssertEqual(host.marked, "Hello think have| water")
+
+        host.set("", "water")
+        keyboard.sync(cursorMoved: true)
+        try swipe("think", in: keyboard)
+        XCTAssertEqual(host.marked, "Think| water")
+        try press(.backspace, in: keyboard)
+        XCTAssertEqual(host.marked, "| water")
+
+        // Existing space or punctuation is enough.
+        host.set("Hello", " water")
+        keyboard.sync(cursorMoved: true)
+        try swipe("think", in: keyboard)
+        XCTAssertEqual(host.marked, "Hello think| water")
+        host.set("Hello ", ".")
+        keyboard.sync(cursorMoved: true)
+        try swipe("think", in: keyboard)
+        XCTAssertEqual(host.marked, "Hello think|.")
+    }
+
+    func testCharactersAfterASwipeJoinOrStartAWord() throws {
+        for (key, expected) in [(".", "Hello."), ("'", "Hello'"), ("-", "Hello-"), ("/", "Hello/"), (")", "Hello)"),
+                                ("1", "Hello 1"), ("(", "Hello ("), ("$", "Hello $"), ("&", "Hello &"), ("@", "Hello @"),
+                                ("\"", "Hello \"")] {
+            let host = MockKeyboardHost()
+            let keyboard = makeSwipeKeyboard(host)
+            try swipe("hello", in: keyboard)
+            try type(key, in: keyboard)
+            XCTAssertEqual(host.beforeCursor, expected)
+        }
+        // The second quote on a line closes the first.
+        let host = MockKeyboardHost()
+        let keyboard = makeSwipeKeyboard(host)
+        try type("\"", in: keyboard)
+        try press(.letters, in: keyboard)
+        try swipe("hello", in: keyboard)
+        try type("\"", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "\"Hello\"")
+        try press(.letters, in: keyboard)
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "\"Hello\" water")
+    }
+
+    func testSwipeSpacingAfterPunctuation() {
+        for text in ["hello", "hello1", "hello.", "hello,", "hello)", "hello]", "hello}", "hello&", "hello\"", "hello'"] {
+            XCTAssertTrue(SwipeInsertion.needsSpace(after: text), text)
+        }
+        for text in ["", "hello ", "hello-", "hello/", "hello(", "hello \"", "hello '", "(\"", "hello$", "hello@", "hello#"] {
+            XCTAssertFalse(SwipeInsertion.needsSpace(after: text), text)
+        }
+    }
+
+    func testPunctuationThatCorrectsTheWordBeforeIt() throws {
+        for (key, corrects) in [("-", true), ("/", true), (")", true), ("\"", true), ("+", true), (";", true),
+                                ("(", false), ("@", false), ("&", false), ("#", false), ("'", false), ("1", false)] {
+            let host = MockKeyboardHost()
+            let keyboard = makeSwipeKeyboard(host)
+            host.beforeCursor = "Now i"
+            keyboard.sync(cursorMoved: true)
+            try type(key, in: keyboard)
+            XCTAssertEqual(host.beforeCursor, (corrects ? "Now I" : "Now i") + key)
+        }
+    }
+
+    func testSpacingAndCorrectionRulesFollowTheLanguage() {
+        // A swipe joins an apostrophe where words use one to join, and spaces off closing marks.
+        for (text, language) in [("l'", KeyboardLanguage.french), ("dell’", .italian), ("İstanbul'", .turkish), ("«", .french),
+                                 ("Er sagt „", .german), ("Hola ¿", .spanish)] {
+            XCTAssertFalse(SwipeInsertion.needsSpace(after: text, in: language), text)
+        }
+        for (text, language) in [("كيف؟", KeyboardLanguage.arabic), ("سلام،", .persian), ("«Привет»", .russian),
+                                 ("„Hallo“", .german), ("Πάμε;", .greek)] {
+            XCTAssertTrue(SwipeInsertion.needsSpace(after: text, in: language), text)
+        }
+
+        for (key, before) in [("؟", "كيف"), ("،", "سلام"), ("»", "«Привет"), ("“", "„Hallo"), ("\u{064E}", "كتب"), ("׳", "ג")] {
+            XCTAssertFalse(Key.text(key).startsNewWord(after: before), before + key)
+        }
+        for (key, before) in [("«", "Привет"), ("„", "Hallo"), ("“", "Hello"), ("¿", "Hola"), ("ж", "Привет")] {
+            XCTAssertTrue(Key.text(key).startsNewWord(after: before), before + key)
+        }
+
+        // Hyphens and quotes can sit inside a word outside English.
+        for mark in ["-", "\""] {
+            XCTAssertEqual(Key.text(mark).wordDelimiter(in: .english), mark)
+            XCTAssertNil(Key.text(mark).wordDelimiter(in: .portuguese))
+            XCTAssertNil(Key.text(mark).wordDelimiter(in: .hebrew))
+        }
+        XCTAssertEqual(Key.text("؟").wordDelimiter(in: .arabic), "؟")
+
+        for (text, language) in [("Πάμε; ", KeyboardLanguage.greek), ("Hola. ¿", .spanish), ("¡", .spanish),
+                                 ("«Привет.» ", .russian), ("„Hallo!“ ", .german)] {
+            XCTAssertTrue(TypingState.startsSentence(after: text, in: language), text)
+        }
+        for (text, language) in [("Hi; ", KeyboardLanguage.english), ("Hola ¿", .spanish), ("«Привет» ", .russian)] {
+            XCTAssertFalse(TypingState.startsSentence(after: text, in: language), text)
+        }
+
+        var arabic = TypingState(language: .arabic)
+        arabic.recordSpace(at: 1)
+        guard case .insert(" ") = arabic.press(.space, before: "كيف؟ ", smartPeriod: true, at: 1.2) else {
+            return XCTFail("A question already ends the sentence")
+        }
+    }
+
+    func testSymbolsLayerStaysUntilASymbolIsTyped() throws {
+        let host = MockKeyboardHost()
+        let keyboard = makeSwipeKeyboard(host)
+        // A touch that lands before the next layout pass has to find the new keys.
+        func showsLetters() -> Bool {
+            _ = keyboard.hitTest(CGPoint(x: keyboard.bounds.midX, y: keyboard.bounds.midY), with: nil)
+            return keyboard.subviews.contains { ($0 as? KeyButton)?.key == .text("q") }
+        }
+        host.beforeCursor = "Room"
+        keyboard.sync(cursorMoved: true)
+        let symbols = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .symbols })
+        symbols.onPress?(.symbols, nil)
+        XCTAssertFalse(showsLetters())
+        try press(.space, in: keyboard)
+        XCTAssertFalse(showsLetters())
+        try press(.text("4"), .space, in: keyboard)
+        XCTAssertTrue(showsLetters())
+        try press(.symbols, .text("'"), in: keyboard)
+        XCTAssertTrue(showsLetters())
+        XCTAssertEqual(host.beforeCursor, "Room 4 '")
+
+        // A mark that corrects the word before it counts as typed.
+        host.beforeCursor = "Now i"
+        keyboard.sync(cursorMoved: true)
+        try press(.symbols, .text("-"), .space, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now I- ")
+        XCTAssertTrue(showsLetters())
+
+        // Space can correct a word and leave the symbols at once.
+        host.beforeCursor = "Now i"
+        keyboard.sync(cursorMoved: true)
+        try press(.symbols, .text("4"), .backspace, .space, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Now I ")
+        XCTAssertTrue(showsLetters())
+    }
+
+    func testKeysLiftedWithALayerChangeStillCount() throws {
+        let host = MockKeyboardHost()
+        let keyboard = makeSwipeKeyboard(host)
+        func liftTogether(_ keys: Key...) throws {
+            keyboard.layoutIfNeeded()
+            let touches = try keys.map { key in
+                let button = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == key })
+                let touch = StubTouch(view: keyboard, point: CGPoint(x: button.frame.midX, y: button.frame.midY))
+                return (button, touch)
+            }
+            for (button, touch) in touches { button.touchesBegan([touch], with: nil) }
+            for (button, touch) in touches { button.touchesEnded([touch], with: nil) }
+        }
+        host.beforeCursor = "Hello"
+        keyboard.sync(cursorMoved: true)
+        try liftTogether(.symbols, .space)
+        XCTAssertEqual(host.beforeCursor, "Hello ")
+
+        // Space brings the letters back here, first plainly and then along with a correction.
+        try press(.text("4"), in: keyboard)
+        try liftTogether(.space, .text("2"))
+        XCTAssertEqual(host.beforeCursor, "Hello 4 2")
+        host.beforeCursor = "Now i"
+        keyboard.sync(cursorMoved: true)
+        try press(.symbols, .text("4"), .backspace, in: keyboard)
+        try liftTogether(.space, .text("2"))
+        XCTAssertEqual(host.beforeCursor, "Now I 2")
+    }
+
+    func testATouchRightAfterALayerChangeAndASettingsChangeFindsTheNewKeys() throws {
+        var preferences = KeyboardPreferences()
+        preferences.theme = .classic
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266), userDictionary: .shared,
+                                    loadPreferences: { preferences })
+        let host = MockKeyboardHost()
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        let buttons = keyboard.subviews.compactMap { $0 as? KeyButton }
+        let q = try XCTUnwrap(buttons.first { $0.key == .text("q") })
+        let symbols = try XCTUnwrap(buttons.first { $0.key == .symbols })
+        let point = CGPoint(x: q.frame.midX, y: q.frame.midY)
+        preferences.theme = .adaptive
+        keyboard.reloadPreferences()
+        symbols.onPress?(.symbols, nil)
+        let hit = try XCTUnwrap(keyboard.hitTest(point, with: nil) as? KeyButton)
+        XCTAssertFalse(hit.key.isLetter, "\(hit.key)")
+        XCTAssertTrue(hit.superview === keyboard)
+    }
+
+    func testATouchRightAfterALayerChangeInEmojiSearchFindsTheNewKeys() throws {
+        let keyboard = makeSwipeKeyboard(MockKeyboardHost())
+        let open = try XCTUnwrap(keyboard.subviews.first { $0.accessibilityIdentifier == "key.emoji" })
+        XCTAssertTrue(open.accessibilityActivate())
+        let panel = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? EmojiPanel }.first)
+        let field = try XCTUnwrap(panel.subviews.first { $0.accessibilityIdentifier == "emoji.search" } as? UIButton)
+        field.sendActions(for: .touchUpInside)
+        keyboard.layoutIfNeeded()
+        let q = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .text("q") })
+        let point = CGPoint(x: q.frame.midX, y: q.frame.midY)
+        for (key, letters) in [(Key.symbols, false), (.text("'"), true)] {
+            let button = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == key })
+            button.onPress?(key, nil)
+            let hit = try XCTUnwrap(keyboard.hitTest(point, with: nil) as? KeyButton)
+            XCTAssertEqual(hit.key.isLetter, letters, "\(hit.key)")
+            XCTAssertTrue(hit.superview === keyboard)
+        }
+    }
+
+    func testLeavingTheLettersEndsShiftAndCapsLock() throws {
+        let lock: [Key] = [.shift, .shift, .text("w")]
+        let cases: [(before: String, keys: [Key], expected: String)] = [
+            ("Hello ", lock + [.symbols, .letters], "Hello Wxy"),
+            ("Hello ", lock + [.symbols, .text("1"), .letters], "Hello W1xy"),
+            ("Hello ", lock + [.symbols, .more, .letters], "Hello Wxy"),
+            // Space, Return and an apostrophe bring the letters back on their own.
+            ("Hello ", lock + [.symbols, .text("1"), .space], "Hello W1 xy"),
+            ("Hello ", lock + [.symbols, .text("1"), .enter], "Hello W1\nXy"),
+            ("Hello ", lock + [.symbols, .text("'")], "Hello W'xy"),
+            // Shift starts over afterwards.
+            ("Hello ", lock + [.symbols, .text("1"), .letters, .shift], "Hello W1Xy"),
+            ("Hello ", lock + [.symbols, .text("1"), .letters, .shift, .shift], "Hello W1XY"),
+            ("Hello ", [.shift, .symbols, .letters], "Hello xy"),
+            // A new sentence still gets its capital, and Caps Lock outlasts everything else.
+            ("Hello. ", [.symbols, .letters], "Hello. Xy"),
+            ("Hello ", lock + [.space], "Hello W XY"),
+            ("Hello ", lock + [.backspace], "Hello XY")
+        ]
+        for (before, keys, expected) in cases {
+            let host = MockKeyboardHost()
+            let keyboard = makeSwipeKeyboard(host, autoCorrect: false)
+            host.beforeCursor = before
+            keyboard.sync(cursorMoved: true)
+            for key in keys + [.text("x"), .text("y")] { try press(key, in: keyboard) }
+            XCTAssertEqual(host.beforeCursor, expected, "\(keys)")
+        }
+    }
+
+    func testDoubleSpaceAfterASymbolEndsTheSentence() throws {
+        for mark in [")", "$", "\""] {
+            let host = MockKeyboardHost()
+            let keyboard = makeSwipeKeyboard(host)
+            host.beforeCursor = "Hello"
+            keyboard.sync(cursorMoved: true)
+            try type(mark, in: keyboard)
+            try press(.space, .space, in: keyboard)
+            XCTAssertEqual(host.beforeCursor, "Hello\(mark). ")
+        }
+    }
+
+    func testDeletingAWordAtATimeStopsAtLineBreaks() throws {
+        let host = MockKeyboardHost()
+        let keyboard = makeSwipeKeyboard(host)
+        host.beforeCursor = "One a\ntwo three  "
+        keyboard.sync(cursorMoved: true)
+        let delete = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .backspace })
+        for expected in ["One a\ntwo ", "One a\n", "One a", "One ", "", ""] {
+            delete.onDeleteWord?()
+            XCTAssertEqual(host.beforeCursor, expected)
+        }
+
+        // Another finger can swipe a word during the hold. It counts as the word to delete.
+        host.beforeCursor = "One two"
+        keyboard.sync(cursorMoved: true)
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "One two water")
+        delete.onDeleteWord?()
+        XCTAssertEqual(host.beforeCursor, "One two ")
+
+        // It can also finish a word that gets corrected. The corrected word goes, and nothing before it.
+        host.beforeCursor = "One two im"
+        keyboard.sync(cursorMoved: true)
+        try press(.space, in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "One two I'm ")
+        delete.onDeleteWord?()
+        XCTAssertEqual(host.beforeCursor, "One two ")
+
+        // The same goes for a correction that comes back when a swiped word is deleted.
+        host.beforeCursor = "One two im"
+        keyboard.sync(cursorMoved: true)
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "One two I'm water")
+        delete.onDeleteWord?()
+        XCTAssertEqual(host.beforeCursor, "One two I'm ")
+        delete.onDeleteWord?()
+        XCTAssertEqual(host.beforeCursor, "One two ")
+    }
+
+    @MainActor
+    func testHoldingDeleteSpeedsUpToWordsAndStopsOnRelease() async throws {
+        let keyboard = makeSwipeKeyboard(MockKeyboardHost())
+        let delete = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .backspace })
+        let clock = ContinuousClock()
+        var deletes = [(isWord: Bool, at: ContinuousClock.Instant)]()
+        delete.onPress = { key, _ in
+            XCTAssertEqual(key, .backspace)
+            deletes.append((false, clock.now))
+        }
+        delete.onDeleteWord = { deletes.append((true, clock.now)) }
+        let touch = StubTouch(view: keyboard, point: CGPoint(x: delete.frame.midX, y: delete.frame.midY))
+
+        // Letting go before the first repeat deletes once.
+        XCTAssertTrue(delete.beginTracking(touch, with: nil))
+        XCTAssertEqual(deletes.count, 1)
+        delete.endTracking(touch, with: nil)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(deletes.count, 1)
+
+        // The touch deletes a character, then 20 repeats do, then whole words go.
+        // Only minimum times are checked, so a slow machine can't fail this.
+        deletes.removeAll()
+        let start = clock.now
+        XCTAssertTrue(delete.beginTracking(touch, with: nil))
+        while deletes.count < 23, clock.now - start < .seconds(30) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        delete.endTracking(touch, with: nil)
+        let count = deletes.count
+        XCTAssertGreaterThanOrEqual(count, 23)
+        XCTAssertEqual(deletes.prefix(23).map(\.isWord), Array(repeating: false, count: 21) + [true, true])
+        guard count >= 23 else { return }
+        XCTAssertGreaterThanOrEqual(deletes[1].at - start, .milliseconds(500))
+        for index in 2..<23 {
+            XCTAssertGreaterThanOrEqual(deletes[index].at - deletes[index - 1].at, .milliseconds(95))
+        }
+
+        // Nothing more goes after the finger lifts.
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(deletes.count, count)
+    }
+
+    func testSentenceStarts() {
+        for text in ["", "Hi. ", "Hi! ", "Hi?? ", "Hi.\" ", "Hi.' ", "Hi\n", "Hi. (", "Hi. \"", "(", "\"", "Hi\n1. ", "Now Mr. "] {
+            XCTAssertTrue(TypingState.startsSentence(after: text), text)
+        }
+        for text in ["Hi", "Hi ", "Hi.", "Hi.. ", "Hi... ", "Hi… ", "Hi.) ", "Hi.] ", "Hi. [", "Hi. - ", "Hi (", "Hi \"", "Hi: ",
+                     "1) ", "at 9 a.m. ", "bread etc. ", "(e.g. ", "us vs. "] {
+            XCTAssertFalse(TypingState.startsSentence(after: text), text)
+        }
+    }
+
+    func testDoubleSpaceWindowAndPrecedingCharacter() {
+        func edit(_ before: String, gap: TimeInterval) -> TypingState.Edit? {
+            var state = TypingState()
+            _ = state.press(.space, before: String(before.dropLast()), smartPeriod: true, at: 1)
+            return state.press(.space, before: before, smartPeriod: true, at: 1 + gap)
+        }
+        XCTAssertEqual(edit("Hi ", gap: 1.1), .replaceSpaceWithPeriod)
+        XCTAssertEqual(edit("Hi ", gap: 1.5), .insert(" "))
+        for text in ["Hi) ", "Hi\" ", "50% ", "$5 "] { XCTAssertEqual(edit(text, gap: 0.2), .replaceSpaceWithPeriod, text) }
+        for text in ["Hi. ", "Hi, ", "Hi- ", "Hi: ", "Hi  "] { XCTAssertEqual(edit(text, gap: 0.2), .insert(" "), text) }
+    }
+
+    func testSwipesCapitalizeEachWordInNameFields() throws {
+        let host = MockKeyboardHost()
+        host.capitalization = .words
+        let keyboard = makeSwipeKeyboard(host)
+        try swipe("hello", in: keyboard)
+        try swipe("water", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello Water")
+        try press(.text("w"), in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Hello Water W")
+    }
+
+    func testCorrectingBeforeASwipeLearnsTheCorrectedPhrase() throws {
+        let host = MockKeyboardHost()
+        let learning = PhraseLearning()
+        let keyboard = makeSwipeKeyboard(host, learning: learning)
+        for _ in 0..<2 {
+            host.beforeCursor = ""
+            keyboard.startEditing()
+            try swipe("have", in: keyboard)
+            try press(.text("t"), .text("e"), .text("h"), in: keyboard)
+            try swipe("water", in: keyboard)
+            try press(.space, in: keyboard)
+            XCTAssertEqual(host.beforeCursor, "Have the water ")
+        }
+        let context = try XCTUnwrap(WordContext(before: "have ", after: "", selected: false, shift: .off))
+        XCTAssertEqual(learning.suggestions(for: context), ["the", "the water"])
+    }
+}
+
 final class ContextualPredictionTests: XCTestCase {
     private func geometry(_ width: CGFloat) -> [(String, CGRect)] {
         let size = CGSize(width: width, height: KeyboardLayout.preferredHeight(width: width, compactHeight: false))
@@ -7271,9 +9026,7 @@ final class ContextualPredictionTests: XCTestCase {
         }
     }
 
-    @MainActor
-    func testCompletionsInLongerMessagesWithAndWithoutTaps() throws {
-        let engine = Completions()
+    private func tapMap() -> KeyboardKeyMap {
         var keys = [(Character, CGPoint)]()
         for (row, letters) in ["qwertyuiop", "asdfghjkl", "zxcvbnm"].enumerated() {
             for (column, ch) in letters.enumerated() {
@@ -7281,7 +9034,238 @@ final class ContextualPredictionTests: XCTestCase {
                 keys.append((ch, CGPoint(x: 39 * x, y: 45 * Double(row))))
             }
         }
-        let map = KeyboardKeyMap(pitch: 39, rowHeight: 45, keys: keys)
+        return KeyboardKeyMap(pitch: 39, rowHeight: 45, keys: keys)
+    }
+
+    // Each off-center touch stays on the key that generated the text.
+    private func taps(_ input: String, toward target: String, on map: KeyboardKeyMap) throws -> [CGPoint] {
+        XCTAssertEqual(input.count, target.count)
+        return try zip(input, target).map { letter, adjacent in
+            let start = try XCTUnwrap(map.centers[letter]?.first)
+            let end = try XCTUnwrap(map.centers[adjacent]?.first)
+            return CGPoint(x: start.x + 0.45 * (end.x - start.x), y: start.y + 0.45 * (end.y - start.y))
+        }
+    }
+
+    @MainActor
+    func testTwoBorderTapsCorrectOnlyWithPhysicalEvidence() throws {
+        let map = tapMap()
+        let engine = Completions()
+        for (before, target) in [("See you ypmorrow", "tomorrow"), ("Please send me the addreaa", "address"),
+                                 ("Let's have brrakfaet", "breakfast")] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            let edge = try taps(context.prefix, toward: target, on: map)
+            let center = try taps(context.prefix, toward: context.prefix, on: map)
+            XCTAssertNil(engine.correction(for: context), before)
+            XCTAssertNil(engine.correction(for: context, tapPoints: center, keyMap: map), before)
+            XCTAssertNil(engine.correction(for: context, tapPoints: Array(edge.dropLast()), keyMap: map), before)
+            XCTAssertEqual(engine.correction(for: context, tapPoints: edge, keyMap: map), target, before)
+            for auto in [true, false] {
+                let strip = engine.suggestions(for: context, autoCorrect: auto, tapPoints: edge, keyMap: map)
+                XCTAssertEqual(strip.words.first, context.prefix)
+                XCTAssertTrue(strip.words.dropFirst().contains(target), before)
+                XCTAssertEqual(strip.autoCorrectIndex.map { strip.words[$0] }, auto ? target : nil, before)
+            }
+        }
+    }
+
+    @MainActor
+    func testShortBoundaryChoicesPreserveRealWordsAndLikelyContractions() throws {
+        let engine = Completions()
+        let map = tapMap()
+        for (text, target, automatic) in [
+            ("I live im", "in", "in"), ("I think im", "in", "I'm"), ("I want yo", "to", nil)
+        ] {
+            let context = try XCTUnwrap(WordContext(before: text, after: "", selected: false, shift: .off))
+            let points = try taps(context.prefix, toward: target, on: map)
+            let strip = engine.suggestions(for: context, autoCorrect: true, tapPoints: points, keyMap: map)
+            XCTAssertTrue(strip.words.dropFirst().contains(target), "\(text) → \(strip.words)")
+            XCTAssertEqual(strip.autoCorrectIndex.map { strip.words[$0] }, automatic, text)
+            XCTAssertEqual(engine.correction(for: context, tapPoints: points, keyMap: map), automatic, text)
+        }
+        let literal = try XCTUnwrap(WordContext(before: "I live im", after: "", selected: false, shift: .off))
+        XCTAssertEqual(engine.correction(for: literal, tapPoints: try taps("im", toward: "im", on: map), keyMap: map), "I'm")
+        // A real word needs both a border tap and a much likelier sentence.
+        for (text, toward) in [("I want yo", "yo"), ("The Dolphins fan", "can"), ("He is a good dad", "sad"),
+                               ("We went to the lake", "take"), ("She is on the mat", "map"), ("I ate a pear", "year")] {
+            let context = try XCTUnwrap(WordContext(before: text, after: "", selected: false, shift: .off))
+            let points = try taps(context.prefix, toward: toward, on: map)
+            XCTAssertNil(engine.correction(for: context, tapPoints: points, keyMap: map), text)
+        }
+    }
+
+    @MainActor
+    func testTapPositionsRecoverManyNearMissesAcrossTheFullVocabulary() throws {
+        let engine = Completions()
+        let map = tapMap()
+        for (before, target) in [
+            ("The view was spwxtaxular", "spectacular"), ("I need some motivqtionql", "motivational"),
+            ("We have two conferwncws", "conferences"), ("I am vwey", "very"),
+            ("This looks luje", "like"), ("I know thus", "this"), ("It depends om", "on")
+        ] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            let edge = try taps(context.prefix, toward: target, on: map)
+            XCTAssertEqual(engine.correction(for: context, tapPoints: edge, keyMap: map), target, before)
+            let strip = engine.suggestions(for: context, autoCorrect: true, tapPoints: edge, keyMap: map)
+            XCTAssertEqual(strip.words.first, context.prefix)
+            XCTAssertEqual(strip.autoCorrectIndex.map { strip.words[$0] }, target, before)
+            // A trace that describes other letters is not evidence.
+            XCTAssertNotEqual(engine.correction(for: context, tapPoints: edge.reversed(), keyMap: map), target, before)
+        }
+    }
+
+    @MainActor
+    func testTapPositionsKeepNamesSavedWordsAndRepeatedSpellings() throws {
+        let map = tapMap()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let saved = UserDictionary(defaults: defaults, syncShared: false)
+        saved.add("luje")
+        for (before, target, engine) in [
+            ("I talked to Luje", "like", Completions()), ("This looks luje", "like", Completions(userDictionary: saved)),
+            ("The spwxtaxular was new. I want a spwxtaxular", "spectacular", Completions())
+        ] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            let edge = try taps(context.prefix.lowercased(), toward: target, on: map)
+            XCTAssertNil(engine.correction(for: context, tapPoints: edge, keyMap: map), before)
+        }
+    }
+
+    // "would" is one key from "sould", but so is a missed letter in "should".
+    @MainActor
+    func testTapPositionsCompeteWithMissedLetters() throws {
+        let engine = Completions()
+        let map = tapMap()
+        for (before, rival) in [("We sould", "would"), ("It is alo", "all"), ("I have a coat, a hat and suckd", "sucks")] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            let points = try taps(context.prefix, toward: context.prefix, on: map)
+            XCTAssertNotEqual(engine.correction(for: context, tapPoints: points, keyMap: map), rival, before)
+        }
+        // The first word has no earlier edit search to reuse. "Wild" stays in play.
+        let opening = try XCTUnwrap(WordContext(before: "ild", after: "", selected: false, shift: .off))
+        XCTAssertNotEqual(engine.correction(for: opening, tapPoints: try taps("ild", toward: "old", on: map), keyMap: map), "old")
+    }
+
+    func testTapLookupPreservesRepeatsWhileSwipesCollapseThem() {
+        let lexicon = SwipeLexicon("Straße\nStrasse\nStrafe\n", language: .german)
+        let alphabet = lexicon.alphabet
+        func matches(_ text: String) -> [String] {
+            let keys = alphabet.keyIndices(for: text)
+            var costs = [Float](repeating: 1, count: keys.count * alphabet.count)
+            for (tap, key) in keys.enumerated() {
+                costs[tap * alphabet.count + Int(key)] = 0
+            }
+            var found = [String]()
+            lexicon.forEachSpelling(nearTaps: costs, limit: 0) { word, _, _ in found.append(word) }
+            return found
+        }
+        XCTAssertEqual(matches("strasse"), ["straße", "strasse"])
+        XCTAssertTrue(matches("strase").isEmpty)
+        XCTAssertEqual(matches("strafe"), ["strafe"])
+        let paths = lexicon.buckets.flatMap { $0 }.map(\.keys)
+        XCTAssertEqual(paths, ["strase", "strase", "strafe"].map { alphabet.keyIndices(for: $0) })
+    }
+
+    func testNearbySpellingLookupHandlesLengthApostrophesAndLimits() {
+        let words = SwipeLexicon("this\nthus\nthese\ndon't\nthat\n")
+        func find(_ typed: String, limit: Float) -> [String] {
+            var costs = [Float](repeating: 1, count: typed.utf8.count * 26)
+            for (i, byte) in typed.utf8.enumerated() { costs[i * 26 + Int(byte) - 97] = 0 }
+            var found = [String]()
+            words.forEachSpelling(nearTaps: costs, limit: limit) { word, _, _ in found.append(word) }
+            return found.sorted()
+        }
+        XCTAssertEqual(find("this", limit: 0), ["this"])
+        XCTAssertEqual(find("this", limit: 1), ["this", "thus"])
+        XCTAssertEqual(find("this", limit: 2), ["that", "this", "thus"])
+        XCTAssertEqual(find("dont", limit: 0), ["don't"])
+        XCTAssertTrue(find("t", limit: 9).isEmpty)
+    }
+
+    @MainActor
+    func testRepeatedAndSwappedKeysNeedAnUninterruptedTrace() throws {
+        let engine = Completions()
+        let map = tapMap()
+        for (before, target) in [("How was the fflightt", "flight"), ("I made a misatkee", "mistake"),
+                                 ("I was wonedrign", "wondering")] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            let points = try taps(context.prefix, toward: context.prefix, on: map)
+            XCTAssertNil(engine.correction(for: context), before)
+            XCTAssertEqual(engine.correction(for: context, tapPoints: points, keyMap: map), target, before)
+            let editing = try XCTUnwrap(WordContext(before: before, after: " today", selected: false, shift: .off))
+            XCTAssertNil(engine.correction(for: editing, tapPoints: points, keyMap: map), before)
+        }
+    }
+
+    @MainActor
+    func testUncommonSpellingsStayLiteralAndOfferTheAlternative() throws {
+        let engine = Completions()
+        let map = tapMap()
+        for (before, alternative) in [("I saw moran", "morgan"), ("Talk to hardison", "harrison"), ("I talked to carola", "carla")] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            let points = try taps(context.prefix, toward: context.prefix, on: map)
+            XCTAssertTrue(SwipeLexicon.shared.containsSpelling(context.prefix))
+            XCTAssertNil(engine.correction(for: context, tapPoints: points, keyMap: map), before)
+            let strip = engine.suggestions(for: context, autoCorrect: true, tapPoints: points, keyMap: map)
+            XCTAssertEqual(strip.words.first, context.prefix)
+            XCTAssertNil(strip.autoCorrectIndex)
+            XCTAssertTrue(strip.words.dropFirst().contains { $0.lowercased() == alternative }, "\(before) → \(strip.words)")
+        }
+    }
+
+    func testLongerSpellingsUseFrequencyOrderAcrossSwipeBuckets() {
+        let words = SwipeLexicon("waffles\nwaffle\nwaffling\nwaffler\nwaft\n")
+        XCTAssertTrue(words.containsSpelling("waffle"))
+        XCTAssertFalse(words.containsSpelling("waff"))
+        XCTAssertFalse(words.containsSpelling("wafflé"))
+        XCTAssertEqual(words.longerSpellings(for: "waff").prefix(3), ["waffles", "waffle", "waffling"])
+        XCTAssertTrue(words.longerSpellings(for: "waf").isEmpty)
+        XCTAssertFalse(SwipeLexicon("pornography\n").longerSpellings(for: "porn").contains("pornography"))
+    }
+
+    @MainActor
+    func testLongerAndRecentlyMentionedWordsAreAvailableWithoutLearning() throws {
+        let engine = Completions()
+        for (text, target) in [
+            ("Have you read the newsle", "newsletter"), ("I walked up to the crosswa", "crosswalk"),
+            ("I made a cheesecake earlier. I'd love some ch", "cheesecake"),
+            ("I bought some ravioli today. Could you get more rav", "ravioli")
+        ] {
+            let context = try XCTUnwrap(WordContext(before: text, after: "", selected: false, shift: .off))
+            let strip = engine.suggestions(for: context, autoCorrect: true)
+            XCTAssertTrue(strip.words.dropFirst().contains(target), "\(text) → \(strip.words)")
+            XCTAssertNotEqual(strip.autoCorrectIndex.map { strip.words[$0] }, target)
+        }
+        // Never turn arbitrary host fragments into new dictionary entries.
+        let unknown = try XCTUnwrap(WordContext(before: "I wrote orgxjla. Can you spell orgx",
+                                                after: "", selected: false, shift: .off))
+        XCTAssertFalse(engine.suggestions(for: unknown).contains("orgxjla"))
+        let newDraft = try XCTUnwrap(WordContext(before: "I'd love some ch", after: "", selected: false, shift: .off))
+        XCTAssertFalse(engine.suggestions(for: newDraft).contains("cheesecake"))
+    }
+
+    @MainActor
+    func testTouchBasedCompletionOnlyAcceptsMatchingExtraLetters() throws {
+        let engine = Completions()
+        let map = tapMap()
+        let context = try XCTUnwrap(WordContext(before: "See you ypm", after: "", selected: false, shift: .off))
+        let edge = try taps("ypm", toward: "tom", on: map)
+        let choices = engine.suggestions(for: context, autoCorrect: true, tapPoints: edge, keyMap: map)
+        XCTAssertTrue(choices.words.dropFirst().contains("tomorrow"), "\(choices.words)")
+        XCTAssertNil(choices.autoCorrectIndex)
+        func matches(_ typed: String, toward target: String) throws -> Bool {
+            let points = try taps(typed, toward: target, on: map)
+            return Completions.matchesTypedPrefix("tomorrow", typed: typed, extending: "ypm", tapPoints: points, keyMap: map)
+        }
+        XCTAssertTrue(try matches("ypmor", toward: "tomor"))
+        XCTAssertFalse(try matches("ypmor", toward: "ypmor"))
+        XCTAssertFalse(try matches("ypmox", toward: "tomor"))
+        XCTAssertFalse(Completions.matchesTypedPrefix("tomorrow", typed: "ypmor", extending: "ypm"))
+    }
+
+    @MainActor
+    func testCompletionsInLongerMessagesWithAndWithoutTaps() throws {
+        let engine = Completions()
+        let map = tapMap()
         for (text, word) in [
             ("After our appointment I was wondering if y", "you"),
             ("When can we get coffee togthr", "together"),
@@ -7707,7 +9691,13 @@ final class ContextualPredictionTests: XCTestCase {
             ("its own ", "Its own "), ("well done ", "Well done "), ("were you ", "Were you "),
             ("ill will ", "Ill will "), ("they were going ", "They were going "),
             ("he never lets go ", "He never lets go "), ("she lets me ", "She lets me "),
-            ("this sure lets me ", "This sure lets me ")
+            ("this sure lets me ", "This sure lets me "),
+            ("id go ", "I'd go "), ("i think id go ", "I think I'd go "), ("so id be ", "So I'd be "),
+            ("id say ", "I'd say "), ("ill bring ", "I'll bring "), ("but its my ", "But it's my "),
+            ("its definately ", "It's definitely "), ("id definately ", "I'd definitely "),
+            ("the id go ", "The id go "), ("my id card ", "My id card "), ("ill health ", "Ill health "),
+            ("were the ", "Were the "), ("a well known ", "A well known "),
+            ("my id card. id go ", "My id card. Id go "), ("i feel ill. ill go ", "I feel ill. Ill go ")
         ] {
             begin()
             try type(input)
@@ -7819,8 +9809,7 @@ final class ContextualPredictionTests: XCTestCase {
         for (before, expected) in [
             ("I need an awnser", "answer"), ("See you tomorw", "tomorrow"),
             ("I was thnkng", "thinking"), ("It was wondefl", "wonderful"),
-            ("Thank you for hlpign", "helping"), ("I am defintly", "definitely"),
-            ("We made it togthr", "together")
+            ("Thank you for hlpign", "helping"), ("We made it togthr", "together")
         ] {
             let ctx = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
             for auto in [true, false] {
@@ -7855,7 +9844,6 @@ final class ContextualPredictionTests: XCTestCase {
     func testNamesAndUnfinishedWordsDoNotForceACorrection() throws {
         let engine = Completions()
         for (before, expected) in [
-            ("I am defintly", "definitely"), ("It was a great preformmance", "performance"),
             ("I asked the eolpe", "people"), ("In the mioddl", "middle"),
             ("I aldo", "also"), ("That must have bren", "been"), ("A cup of cofe", "coffee"),
             ("I completely undr", "understand"), ("and becme", "became"),
@@ -7992,6 +9980,102 @@ final class ContextualPredictionTests: XCTestCase {
     }
 
     @MainActor
+    func testDroppedFinalGCompetesWithJoinedWords() throws {
+        let engine = Completions()
+        for (before, expected) in [
+            ("I was signin", "signing"), ("Please signin", "sign in"),
+            ("I am jumpin", "jumping"), ("We can jumpin", "jump in"),
+            ("I was throwin", "throwing"), ("You can throwin", "throw in")
+        ] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            XCTAssertEqual(engine.correction(for: context), expected, before)
+            let strip = engine.suggestions(for: context, autoCorrect: true)
+            XCTAssertEqual(strip.autoCorrectIndex.map { strip.words[$0] }, expected, before)
+        }
+    }
+
+    @MainActor
+    func testCompletionsAcrossAnInitialSlipRequireATap() throws {
+        let engine = Completions()
+        for (before, target) in [
+            ("See you omo", "tomorrow"), ("We dhou", "should"),
+            ("A cup of voff", "coffee"), ("A cup of off", "coffee"),
+            ("I'm looking cforw", "forward"), ("I'm at the wairp", "airport"),
+            ("Please send me the sddr", "address"), ("Happy irth", "birthday")
+        ] {
+            let context = try XCTUnwrap(WordContext(before: before, after: "", selected: false, shift: .off))
+            XCTAssertNil(engine.correction(for: context), before)
+            for auto in [true, false] {
+                let strip = engine.suggestions(for: context, autoCorrect: auto)
+                XCTAssertEqual(strip.words.first, context.prefix)
+                XCTAssertTrue(strip.words.dropFirst().contains(target), "\(before) → \(strip.words)")
+                XCTAssertNil(strip.autoCorrectIndex, before)
+            }
+        }
+        XCTAssertTrue(Completions.matchesTypedPrefix("tomorrow", typed: "omor", extending: "omo"))
+        XCTAssertTrue(Completions.matchesTypedPrefix("coffee", typed: "voffe", extending: "voff"))
+        XCTAssertFalse(Completions.matchesTypedPrefix("coffee", typed: "voffx", extending: "voff"))
+        XCTAssertFalse(Completions.matchesTypedPrefix("coffee", typed: "voff", extending: "vof"))
+        XCTAssertFalse(Completions.matchesTypedPrefix("coffee", typed: "poffe", extending: "poff"))
+    }
+
+    @MainActor
+    func testNeighborTapCorrectionMatchesTheStripAndCanBeUndone() async throws {
+        let host = MockKeyboardHost()
+        host.beforeCursor = "I forgot my "
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266))
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        keyboard.startEditing()
+        let buttons = keyboard.subviews.compactMap { $0 as? KeyButton }
+        func tap(_ key: Key) throws {
+            let button = try XCTUnwrap(buttons.first { $0.key == key })
+            let cap = button.capFrameInSuperview
+            button.onPress?(key, CGPoint(x: cap.midX, y: cap.midY))
+        }
+        // The tap is centered on I. O is still a plausible adjacent key.
+        for ch in "headphines" { try tap(.text(String(ch))) }
+        let bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+        await bar.pendingUpdate()
+        let fix = try XCTUnwrap(bar.visibleButtons.first { $0.title(for: .normal) == "headphones" })
+        XCTAssertEqual(fix.accessibilityHint, "Applied on space")
+        try tap(.space)
+        XCTAssertEqual(host.beforeCursor, "I forgot my headphones ")
+        try tap(.backspace)
+        XCTAssertEqual(host.beforeCursor, "I forgot my headphines")
+        try tap(.space)
+        XCTAssertEqual(host.beforeCursor, "I forgot my headphines ")
+    }
+
+    @MainActor
+    func testVisibleTouchRepairSurvivesOneMoreMatchingTap() async throws {
+        let host = MockKeyboardHost()
+        host.beforeCursor = "A cup of "
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266))
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        keyboard.startEditing()
+        let buttons = keyboard.subviews.compactMap { $0 as? KeyButton }
+        func press(_ letter: String, toward other: String) throws {
+            let button = try XCTUnwrap(buttons.first { $0.key == .text(letter) })
+            let neighbor = try XCTUnwrap(buttons.first { $0.key == .text(other) })
+            let cap = button.capFrameInSuperview
+            let x = cap.midX + (neighbor.capFrameInSuperview.midX - cap.midX) * 0.45
+            button.onPress?(button.key, CGPoint(x: x, y: cap.midY))
+        }
+        try press("x", toward: "c")
+        try press("i", toward: "o")
+        try press("f", toward: "f")
+        let bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+        await bar.pendingUpdate()
+        let coffee = try XCTUnwrap(bar.visibleButtons.first { $0.title(for: .normal) == "coffee" })
+        try press("f", toward: "f")
+        XCTAssertEqual(host.beforeCursor, "A cup of xiff")
+        coffee.sendActions(for: .touchUpInside)
+        XCTAssertEqual(host.beforeCursor, "A cup of coffee ")
+    }
+
+    @MainActor
     func testMistypedCompletionAcceptsOneMoreTap() async throws {
         let host = MockKeyboardHost()
         host.beforeCursor = "See you "
@@ -8007,11 +10091,11 @@ final class ContextualPredictionTests: XCTestCase {
                 button.onPress?(button.key, nil)
             }
         }
-        func displayTomorrow(preceding: String = "See you ") async throws -> UIButton {
+        func displayTomorrow(preceding: String = "See you ", typed: String = "tomro") async throws -> UIButton {
             host.beforeCursor = preceding
             host.documentIdentifier = UUID()
             keyboard.startEditing()
-            try type("tomro")
+            try type(typed)
             await bar.pendingUpdate()
             return try XCTUnwrap(bar.visibleButtons.first { $0.title(for: .normal) == "tomorrow" })
         }
@@ -8063,6 +10147,11 @@ final class ContextualPredictionTests: XCTestCase {
         let option = try await displayTomorrow()
         try type("r")
         option.sendActions(for: .touchUpInside)
+        XCTAssertEqual(host.beforeCursor, "See you tomorrow ")
+
+        let droppedFirst = try await displayTomorrow(typed: "omo")
+        try type("r")
+        droppedFirst.sendActions(for: .touchUpInside)
         XCTAssertEqual(host.beforeCursor, "See you tomorrow ")
 
         // One more tap clips the first visible word, changing nearbyWords
@@ -8150,6 +10239,14 @@ final class ContextualPredictionTests: XCTestCase {
         XCTAssertEqual(words.map(\.word), ["tomorrow", "tomorrows"])
         let contraction = lexicon.typoCompletions(for: "teyr", limit: 1) { $0 == "theyre" ? 0.72 : nil }
         XCTAssertEqual(contraction.first?.word, "they're")
+    }
+
+    func testPrefixCandidatesAcrossInitialsStayInFrequencyOrder() {
+        // The most frequent match for 'ove' is in a later letter bucket.
+        let lexicon = SwipeLexicon("woven\nabove\ncover\nloveable\noven")
+        let matches = lexicon.typoCompletions(for: "ove", limit: 2) { _ in 0.72 }
+        XCTAssertEqual(matches.map(\.word), ["woven", "cover"])
+        XCTAssertTrue(lexicon.typoCompletions(for: "ov", limit: 2) { _ in 0.72 }.isEmpty)
     }
 
     func testSpellingFilterRunsBeforeTwoSidedRanking() {
@@ -8716,7 +10813,7 @@ final class KeyboardToolsTests: XCTestCase {
         XCTAssertTrue(panel.insertSwipe(["dog"]), "A decoded swipe at the limit must not fall back to a tap")
         XCTAssertEqual(field.accessibilityValue, prefix + " cat")
         panel.press(.backspace)
-        XCTAssertEqual(field.accessibilityValue, prefix)
+        XCTAssertEqual(field.accessibilityValue, prefix + " ", "Delete keeps the space, as in the message")
 
         // A swipe that only partly fits must undo exactly what was inserted.
         let clear = try XCTUnwrap(panel.subviews.first { $0.accessibilityLabel == "Clear search" } as? UIButton)
@@ -8727,33 +10824,33 @@ final class KeyboardToolsTests: XCTestCase {
         panel.press(.text("s"))
         XCTAssertEqual(field.accessibilityValue, prefix + " cat")
         panel.press(.backspace)
+        XCTAssertEqual(field.accessibilityValue, prefix + " ")
+        panel.press(.backspace)
         XCTAssertEqual(field.accessibilityValue, prefix)
     }
 
-    func testEmojiAndClipboardLeaveRoomForTyping() {
+    func testEmojiLeavesRoomForTyping() {
         for width in [320.0, 375, 390, 466, 640, 669, 801, 951, 1024] {
             for tools in ToolPlacement.allCases {
                 for layer in [Layer.letters, .symbols, .more] {
                     let layout = KeyboardLayout(size: CGSize(width: width, height: 192), layer: layer,
                                                 showsGlobe: true, tools: tools, numberRow: false)
                     XCTAssertGreaterThanOrEqual(layout.suggestionFrame.width, 108)
-                    for frame in [layout.emojiFrame, layout.clipboardFrame] {
-                        XCTAssertGreaterThanOrEqual(frame.width, width >= 375 ? 44 : 32)
-                        XCTAssertFalse(frame.intersects(layout.settingsFrame))
-                        XCTAssertFalse(frame.intersects(layout.dismissFrame))
-                        XCTAssertFalse(frame.intersects(layout.suggestionFrame))
-                        for placement in layout.placements() {
-                            XCTAssertFalse(frame.intersects(placement.frame))
-                        }
+                    let frame = layout.emojiFrame
+                    XCTAssertGreaterThanOrEqual(frame.width, width >= 375 ? 44 : 32)
+                    XCTAssertFalse(frame.intersects(layout.settingsFrame))
+                    XCTAssertFalse(frame.intersects(layout.dismissFrame))
+                    XCTAssertFalse(frame.intersects(layout.suggestionFrame))
+                    for placement in layout.placements() {
+                        XCTAssertFalse(frame.intersects(placement.frame))
                     }
-                    XCTAssertFalse(layout.emojiFrame.intersects(layout.clipboardFrame))
                 }
             }
         }
     }
 
     func testEmojiNamesKeywordsAndSequences() throws {
-        let catalog = EmojiCatalog.shared
+        let catalog = EmojiCatalog.shared(for: .english)
         XCTAssertGreaterThan(catalog.entries.count, 1800)
         XCTAssertEqual(Set(catalog.entries.map(\.category)).count, 9)
         XCTAssertEqual(catalog.search(" Rocket ").first, "🚀")
@@ -8799,8 +10896,8 @@ final class KeyboardToolsTests: XCTestCase {
                                     userDictionary: .shared, clipboard: history)
         keyboard.host = host
         keyboard.layoutIfNeeded()
-        let button = try XCTUnwrap(keyboard.subviews.first { $0.accessibilityIdentifier == "key.clipboard" })
-        XCTAssertTrue(button.accessibilityActivate())
+        let paste = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        try XCTUnwrap(paste.onClipboardHistory)()
         let panel = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? ClipboardPanel }.first)
         let table = try XCTUnwrap(panel.subviews.compactMap { $0 as? UITableView }.first)
         XCTAssertTrue(table.isHidden)
@@ -8808,7 +10905,7 @@ final class KeyboardToolsTests: XCTestCase {
         host.documentIdentifier = UUID()
         keyboard.sync()
         XCTAssertNil(panel.superview)
-        XCTAssertFalse(button.isHidden)
+        XCTAssertFalse(paste.isHidden)
         XCTAssertEqual(host.beforeCursor, "")
     }
 
@@ -8826,22 +10923,22 @@ final class KeyboardToolsTests: XCTestCase {
                                     userDictionary: .shared, clipboard: history)
         keyboard.host = host
         keyboard.layoutIfNeeded()
-        let button = try XCTUnwrap(keyboard.subviews.first { $0.accessibilityIdentifier == "key.clipboard" })
-        XCTAssertTrue(button.accessibilityActivate())
+        let paste = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        try XCTUnwrap(paste.onClipboardHistory)()
         let panel = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? ClipboardPanel }.first)
         let table = try XCTUnwrap(panel.subviews.compactMap { $0 as? UITableView }.first)
         XCTAssertEqual(table.numberOfRows(inSection: 0), 1)
         host.contentType = .oneTimeCode
         keyboard.sync(cursorMoved: true)
         XCTAssertNil(panel.superview)
-        XCTAssertFalse(button.isHidden)
+        XCTAssertFalse(paste.isHidden)
         XCTAssertEqual(try history.clips(), ["private clip"])
     }
 
     #if !targetEnvironment(macCatalyst)
     // Use an isolated pasteboard and a real window. The Catalyst runner has no application.
     @MainActor
-    func testClipboardRefreshesOnEligibilityAndDocumentChangesOnly() throws {
+    func testClipboardIsReadOnlyWhenHistoryOpens() throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let history = ClipboardHistory(url: url)
@@ -8851,29 +10948,106 @@ final class KeyboardToolsTests: XCTestCase {
         let host = MockKeyboardHost()
         host.isPreview = false
         host.documentIdentifier = UUID()
-        host.contentType = .oneTimeCode
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 255))
         var checks = 0
         let keyboard = KeyboardView(frame: window.bounds, userDictionary: .shared, clipboard: history,
                                     pasteboard: { checks += 1; return board })
         keyboard.host = host
         window.addSubview(keyboard)
+        keyboard.layoutIfNeeded()
         board.string = "latest copy"
         keyboard.setClipboardActive(true)
-        keyboard.sync()
-        XCTAssertEqual(checks, 0)
-        XCTAssertTrue(try history.clips().isEmpty)
-
-        host.contentType = nil
-        keyboard.sync()
-        XCTAssertEqual(try history.clips(), ["latest copy"])
+        NotificationCenter.default.post(name: UIPasteboard.changedNotification, object: board)
         keyboard.sync(cursorMoved: true)
-        XCTAssertEqual(checks, 1, "Ordinary typing and cursor movement should not check the pasteboard")
-        try history.clear()
         host.documentIdentifier = UUID()
         keyboard.sync(cursorMoved: true)
-        XCTAssertEqual(checks, 2)
+        keyboard.proAccessDidChange()
+        keyboard.setClipboardActive(false)
+        keyboard.setClipboardActive(true)
+        keyboard.layoutIfNeeded()
+        XCTAssertEqual(checks, 0, "Appearing, typing, switching fields and new copies must not touch the pasteboard")
+        XCTAssertTrue(try history.clips().isEmpty)
+
+        let paste = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let open = try XCTUnwrap(paste.onClipboardHistory)
+        open()
+        XCTAssertEqual(try history.clips(), ["latest copy"])
+        try history.clear()
+        open()
         XCTAssertTrue(try history.clips().isEmpty, "The same change count must not restore a cleared clip")
+
+        host.contentType = .oneTimeCode
+        board.string = "secret"
+        checks = 0
+        open()
+        XCTAssertEqual(checks, 0, "Sensitive fields must not read the pasteboard")
+    }
+
+    func testPasteSavesDeniedReadsAndCannotRewindHistory() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let history = ClipboardHistory(url: url)
+        try history.setEnabled(true)
+        try history.capture(changeCount: 1) { nil }
+        try XCTUnwrap(history.beginPaste(changeCount: 1))("denied, then pasted")
+        XCTAssertEqual(try history.clips(), ["denied, then pasted"])
+        try history.clear()
+        XCTAssertNil(history.beginPaste(changeCount: 1), "Pasting a cleared clip must not restore it")
+
+        let slow = try XCTUnwrap(history.beginPaste(changeCount: 2))
+        try history.capture(changeCount: 3) { "newer" }
+        try history.clear()
+        try slow("older")
+        try history.capture(changeCount: 3) { "newer" }
+        XCTAssertTrue(try history.clips().isEmpty)
+
+        try history.capture(changeCount: 4) { "duplicate" }
+        try history.capture(changeCount: 5) { nil }
+        let cleared = try XCTUnwrap(history.beginPaste(changeCount: 5))
+        try history.clear()
+        try cleared("duplicate")
+        XCTAssertTrue(try history.clips().isEmpty, "Clearing during a slow paste must stick")
+    }
+
+    @MainActor
+    func testConcealedMarkerIsFoundOnAnyItem() {
+        let board = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: board.name) }
+        let plain: [String: Any] = ["public.utf8-plain-text": "plain"]
+        board.items = [plain, plain]
+        XCTAssertFalse(KeyboardView.isConcealed(board))
+        board.items = [plain, ["public.utf8-plain-text": "secret", "org.nspasteboard.ConcealedType": Data()]]
+        XCTAssertTrue(KeyboardView.isConcealed(board))
+    }
+
+    @MainActor
+    func testPastedTextJoinsHistory() async throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let history = ClipboardHistory(url: url)
+        try history.setEnabled(true)
+        let board = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: board.name) }
+        board.string = "pasted"
+        let host = MockKeyboardHost()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 255))
+        let keyboard = KeyboardView(frame: window.bounds, userDictionary: .shared, clipboard: history,
+                                    pasteboard: { board })
+        keyboard.host = host
+        window.addSubview(keyboard)
+        keyboard.layoutIfNeeded()
+        keyboard.setClipboardActive(true)
+        let paste = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let begin = try XCTUnwrap(paste.onPasteBegan)
+        let recorded = expectation(description: "Paste recorded")
+        paste.onPasteBegan = {
+            let record = begin()
+            return { record?($0); recorded.fulfill() }
+        }
+        paste.paste(itemProviders: [NSItemProvider(object: "pasted" as NSString)])
+        await fulfillment(of: [recorded], timeout: 3)
+        XCTAssertEqual(host.beforeCursor, "pasted")
+        XCTAssertEqual(try history.clips(), ["pasted"])
     }
 
     @MainActor
@@ -8904,7 +11078,8 @@ final class KeyboardToolsTests: XCTestCase {
         let delivered = expectation(description: "Paste delivered")
         paste.onPaste = { value in
             deliver(value)
-            delivered.fulfill()
+            // Recording history follows delivery in the same main-actor turn.
+            Task { @MainActor in delivered.fulfill() }
         }
         paste.paste(itemProviders: [NSItemProvider(object: text as NSString)])
         // The provider already has the text. Clear the board before its main-actor callback runs.
@@ -8928,18 +11103,421 @@ final class KeyboardToolsTests: XCTestCase {
                                     pasteboard: { board })
         keyboard.host = host
         window.addSubview(keyboard)
+        keyboard.layoutIfNeeded()
+        let paste = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let open = try XCTUnwrap(paste.onClipboardHistory)
+        func coverWithSheet(copying text: String?) {
+            keyboard.setClipboardActive(false, coveredBySheet: true)
+            if let text { board.string = text }
+            keyboard.setClipboardActive(true, coveredBySheet: true)
+            keyboard.setClipboardActive(false)
+            keyboard.setClipboardActive(true)
+        }
         keyboard.setClipboardActive(true)
-        keyboard.setClipboardActive(false, coveredBySheet: true)
-        board.string = "sheet only"
-        keyboard.setClipboardActive(true, coveredBySheet: true)
-        NotificationCenter.default.post(name: UIPasteboard.changedNotification, object: board)
-        XCTAssertTrue(try history.clips().isEmpty)
-        keyboard.setClipboardActive(false)
-        keyboard.setClipboardActive(true)
-        XCTAssertTrue(try history.clips().isEmpty)
+        board.string = "before sheet"
+        coverWithSheet(copying: nil)
+        open()
+        XCTAssertEqual(try history.clips(), ["before sheet"], "A sheet that copies nothing must not hide an earlier copy")
+        coverWithSheet(copying: "sheet only")
+        open()
+        XCTAssertEqual(try history.clips(), ["before sheet"])
         board.string = "new copy"
         NotificationCenter.default.post(name: UIPasteboard.changedNotification, object: board)
-        XCTAssertEqual(try history.clips(), ["new copy"])
+        XCTAssertEqual(try history.clips(), ["before sheet"], "A copy made while history is open must not be read")
+        open()
+        XCTAssertEqual(try history.clips(), ["new copy", "before sheet"])
+    }
+    #endif
+
+    @MainActor
+    func testPasteConfigurationAcceptsRichTextURLsAndTextSubtypesOnly() throws {
+        let config = KeyButton.makePasteConfiguration()
+        let accepted = Set(config.acceptableTypeIdentifiers)
+        XCTAssertTrue(accepted.contains(UTType.utf8PlainText.identifier))
+        XCTAssertTrue(accepted.contains(UTType.plainText.identifier))
+        XCTAssertTrue(accepted.contains(UTType.url.identifier))
+        XCTAssertTrue(accepted.contains(UTType.rtf.identifier))
+        XCTAssertTrue(accepted.contains(UTType.html.identifier))
+        XCTAssertTrue(accepted.contains(UTType.text.identifier))
+        XCTAssertFalse(accepted.contains(UTType.image.identifier))
+        XCTAssertFalse(accepted.contains(UTType.png.identifier))
+
+        let button = KeyButton(key: .paste, inToolbar: true)
+        let plain = NSItemProvider(object: "Hello" as NSString)
+        let url = NSItemProvider(object: URL(string: "https://example.com")! as NSURL)
+        let rtf = NSItemProvider()
+        rtf.registerDataRepresentation(forTypeIdentifier: UTType.rtf.identifier, visibility: .all) { cb in
+            cb(Data(), nil); return nil
+        }
+        let html = NSItemProvider()
+        html.registerDataRepresentation(forTypeIdentifier: UTType.html.identifier, visibility: .all) { cb in
+            cb(Data("<p>Hi</p>".utf8), nil); return nil
+        }
+        let json = NSItemProvider()
+        json.registerDataRepresentation(forTypeIdentifier: UTType.json.identifier, visibility: .all) { cb in
+            cb(Data("{\"ok\":true}".utf8), nil); return nil
+        }
+        let image = NSItemProvider()
+        image.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { cb in
+            cb(Data([0x89, 0x50, 0x4E, 0x47]), nil); return nil
+        }
+
+        XCTAssertTrue(button.canPaste([plain]))
+        XCTAssertTrue(button.canPaste([url]))
+        XCTAssertTrue(button.canPaste([rtf]))
+        XCTAssertTrue(button.canPaste([html]))
+        XCTAssertTrue(button.canPaste([json]))
+        XCTAssertFalse(button.canPaste([image]))
+
+        button.refreshPasteControl(allowsPaste: false)
+        XCTAssertFalse(button.canPaste([plain]))
+        XCTAssertFalse(button.canPaste([url]))
+    }
+
+    @MainActor
+    func testPasteLoadsPlainTextURLsRichTextTextSubtypesAndMultipleItems() async throws {
+        // Plain text
+        let plain = await KeyButton.loadPasteText(from: [NSItemProvider(object: "Hello world" as NSString)])
+        XCTAssertEqual(plain, "Hello world")
+
+        // URL object
+        let urlObj = await KeyButton.loadPasteText(from: [NSItemProvider(object: URL(string: "https://apple.com/path?x=1")! as NSURL)])
+        XCTAssertEqual(urlObj, "https://apple.com/path?x=1")
+
+        // Binary-plist public.url representation (without NSString representation)
+        let plistData = try PropertyListSerialization.data(fromPropertyList: ["https://example.org/doc", ""], format: .binary, options: 0)
+        let plistURL = NSItemProvider()
+        plistURL.registerDataRepresentation(forTypeIdentifier: UTType.url.identifier, visibility: .all) { cb in
+            cb(plistData, nil); return nil
+        }
+        let decodedURL = await KeyButton.loadPasteText(from: [plistURL])
+        XCTAssertEqual(decodedURL, "https://example.org/doc")
+
+        // RTF-only rich text (including an inline attachment placeholder \u{FFFC} that should be stripped)
+        let rtfData = try NSAttributedString(string: "Rich\u{FFFC} Hello").data(
+            from: NSRange(location: 0, length: 11),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        )
+        let rtfProvider = NSItemProvider()
+        rtfProvider.registerDataRepresentation(forTypeIdentifier: UTType.rtf.identifier, visibility: .all) { cb in
+            cb(rtfData, nil); return nil
+        }
+        let rtfText = await KeyButton.loadPasteText(from: [rtfProvider])
+        XCTAssertEqual(rtfText, "Rich Hello")
+
+        // Attachment-only RTF must return nil rather than falling through to raw {\rtf1...} markup
+        let attachmentOnlyRTF = try NSAttributedString(string: "\u{FFFC}").data(
+            from: NSRange(location: 0, length: 1),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        )
+        let attachmentOnlyProvider = NSItemProvider()
+        attachmentOnlyProvider.registerDataRepresentation(forTypeIdentifier: UTType.rtf.identifier, visibility: .all) { cb in
+            cb(attachmentOnlyRTF, nil); return nil
+        }
+        let attachmentOnlyText = await KeyButton.loadPasteText(from: [attachmentOnlyProvider])
+        XCTAssertNil(attachmentOnlyText)
+
+        // Rich-text provider that also exposes plain text strips U+FFFC attachment placeholders
+        let dualProvider = NSItemProvider()
+        dualProvider.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) { cb in
+            cb(Data("Before\u{FFFC}After".utf8), nil); return nil
+        }
+        dualProvider.registerDataRepresentation(forTypeIdentifier: UTType.rtf.identifier, visibility: .all) { cb in
+            cb(rtfData, nil); return nil
+        }
+        let dualText = await KeyButton.loadPasteText(from: [dualProvider])
+        XCTAssertEqual(dualText, "BeforeAfter")
+
+        // Generic UTType.text subtype (e.g. JSON without plain-text representation)
+        let jsonProvider = NSItemProvider()
+        jsonProvider.registerDataRepresentation(forTypeIdentifier: UTType.json.identifier, visibility: .all) { cb in
+            cb(Data("{\"key\":\"value\"}".utf8), nil); return nil
+        }
+        let jsonText = await KeyButton.loadPasteText(from: [jsonProvider])
+        XCTAssertEqual(jsonText, "{\"key\":\"value\"}")
+
+        // BOM-less UTF-16LE and UTF-16BE (ASCII and non-ASCII surrogate emoji) decode accurately
+        let utf16LEData = try XCTUnwrap("let x = 1".data(using: .utf16LittleEndian))
+        let utf16LEProvider = NSItemProvider()
+        utf16LEProvider.registerDataRepresentation(forTypeIdentifier: UTType.sourceCode.identifier, visibility: .all) { cb in
+            cb(utf16LEData, nil); return nil
+        }
+        let utf16LEText = await KeyButton.loadPasteText(from: [utf16LEProvider])
+        XCTAssertEqual(utf16LEText, "let x = 1")
+
+        let utf16BEData = try XCTUnwrap("let y = 2".data(using: .utf16BigEndian))
+        let utf16BEProvider = NSItemProvider()
+        utf16BEProvider.registerDataRepresentation(forTypeIdentifier: UTType.sourceCode.identifier, visibility: .all) { cb in
+            cb(utf16BEData, nil); return nil
+        }
+        let utf16BEText = await KeyButton.loadPasteText(from: [utf16BEProvider])
+        XCTAssertEqual(utf16BEText, "let y = 2")
+
+        let emojiLEData = try XCTUnwrap("😀".data(using: .utf16LittleEndian))
+        let emojiLEProvider = NSItemProvider()
+        emojiLEProvider.registerDataRepresentation(forTypeIdentifier: UTType.text.identifier, visibility: .all) { cb in
+            cb(emojiLEData, nil); return nil
+        }
+        let emojiLEText = await KeyButton.loadPasteText(from: [emojiLEProvider])
+        XCTAssertEqual(emojiLEText, "😀")
+
+        let emojiBEData = try XCTUnwrap("😀".data(using: .utf16BigEndian))
+        let emojiBEProvider = NSItemProvider()
+        emojiBEProvider.registerDataRepresentation(forTypeIdentifier: UTType.text.identifier, visibility: .all) { cb in
+            cb(emojiBEData, nil); return nil
+        }
+        let emojiBEText = await KeyButton.loadPasteText(from: [emojiBEProvider])
+        XCTAssertEqual(emojiBEText, "😀")
+
+        // Multiple providers preserve order, skip empty/non-text items, and join with newline
+        let imageOnly = NSItemProvider()
+        imageOnly.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { cb in
+            cb(Data([0x89, 0x50]), nil); return nil
+        }
+        let multi = await KeyButton.loadPasteText(from: [
+            NSItemProvider(object: "First" as NSString),
+            imageOnly,
+            NSItemProvider(object: "" as NSString),
+            NSItemProvider(object: "Second" as NSString),
+            NSItemProvider(object: URL(string: "https://example.com")! as NSURL)
+        ])
+        XCTAssertEqual(multi, "First\nSecond\nhttps://example.com")
+
+        // Image-only or empty providers return nil
+        let none = await KeyButton.loadPasteText(from: [imageOnly])
+        XCTAssertNil(none)
+
+        #if !targetEnvironment(macCatalyst)
+        // End-to-end paste into KeyboardView inserts rich/multi-item text into host
+        let host = MockKeyboardHost()
+        host.beforeCursor = "Prefix "
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 255))
+        let keyboard = KeyboardView(frame: window.bounds, userDictionary: .shared)
+        keyboard.host = host
+        window.addSubview(keyboard)
+        keyboard.layoutIfNeeded()
+
+        let pasteButton = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let deliver = try XCTUnwrap(pasteButton.onPaste)
+        let delivered = expectation(description: "Rich multi-item paste delivered")
+        pasteButton.onPaste = { text in
+            deliver(text)
+            delivered.fulfill()
+        }
+        pasteButton.paste(itemProviders: [rtfProvider, NSItemProvider(object: "Tail" as NSString)])
+        await fulfillment(of: [delivered], timeout: 3)
+        XCTAssertEqual(host.beforeCursor, "Prefix Rich Hello\nTail")
+        #endif
+    }
+
+    @MainActor
+    func testPasteFullAccessGatingHitTestingAndAccessibility() throws {
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasFullAccess = true
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            pasteHasImageOnly: { false }
+        )
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+
+        let pasteButton = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let pasteControl = try XCTUnwrap(pasteButton.pasteControl)
+        let pasteCenter = CGPoint(x: pasteButton.frame.midX, y: pasteButton.frame.midY)
+
+        XCTAssertTrue(pasteControl.isEnabled)
+        XCTAssertTrue(pasteControl.target === pasteButton)
+        XCTAssertTrue(pasteControl.isAccessibilityElement)
+        XCTAssertFalse(pasteControl.accessibilityElementsHidden)
+        XCTAssertFalse(pasteButton.isAccessibilityElement)
+        XCTAssertTrue(keyboard.hitTest(pasteCenter, with: nil) === pasteControl)
+
+        // With Full Access on, activating KeyButton directly (as when clipboard is empty) must not
+        // hijack the keyboard with a modal help panel.
+        _ = pasteButton.accessibilityActivate()
+        XCTAssertFalse(pasteButton.isHidden)
+
+        // Without Full Access in an extension, UIPasteControl is disabled, untargeted, and bypassed
+        // by both hit-testing and VoiceOver so taps and VoiceOver activate KeyButton's explanation.
+        host.hasFullAccess = false
+        keyboard.sync(cursorMoved: false)
+        XCTAssertFalse(pasteControl.isEnabled)
+        XCTAssertNil(pasteControl.target)
+        XCTAssertFalse(pasteControl.isUserInteractionEnabled)
+        XCTAssertFalse(pasteControl.isAccessibilityElement)
+        XCTAssertTrue(pasteControl.accessibilityElementsHidden)
+        XCTAssertTrue(pasteButton.isAccessibilityElement)
+        XCTAssertEqual(pasteButton.accessibilityLabel, "Paste")
+        XCTAssertEqual(pasteButton.accessibilityIdentifier, "pasteText")
+        XCTAssertTrue(pasteButton.preferredToolbarHitTarget === pasteButton)
+        XCTAssertTrue(keyboard.hitTest(pasteCenter, with: nil) === pasteButton)
+
+        _ = pasteButton.accessibilityActivate()
+        XCTAssertTrue(pasteButton.isHidden, "Tapping Paste without Full Access should open the Full Access explanation")
+
+        // Restoring Full Access restores UIPasteControl's hit-testing and VoiceOver ownership.
+        keyboard.startEditing()
+        host.hasFullAccess = true
+        keyboard.sync(cursorMoved: false)
+        let restoredControl = try XCTUnwrap(pasteButton.pasteControl)
+        XCTAssertTrue(restoredControl.isEnabled)
+        XCTAssertTrue(restoredControl.target === pasteButton)
+        XCTAssertTrue(restoredControl.isUserInteractionEnabled)
+        XCTAssertTrue(restoredControl.isAccessibilityElement)
+        XCTAssertFalse(restoredControl.accessibilityElementsHidden)
+        XCTAssertFalse(pasteButton.isAccessibilityElement)
+        XCTAssertTrue(pasteButton.preferredToolbarHitTarget === restoredControl)
+        XCTAssertTrue(keyboard.hitTest(pasteCenter, with: nil) === restoredControl)
+    }
+
+    @MainActor
+    func testPasteImageOnlyClipboardShowsTransientSuggestionBarHint() async throws {
+        var fakeChangeCount = 1
+        var fakeImageOnly = false
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasFullAccess = true
+        host.beforeCursor = "Hel"
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            pasteChangeCount: { fakeChangeCount },
+            pasteHasImageOnly: { fakeImageOnly },
+            pasteHintDuration: .milliseconds(80)
+        )
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+
+        let bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+        keyboard.sync()
+        await bar.pendingUpdate()
+        XCTAssertFalse(bar.visibleButtons.isEmpty)
+
+        let pasteButton = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let pasteControl = try XCTUnwrap(pasteButton.pasteControl)
+        let pasteCenter = CGPoint(x: pasteButton.frame.midX, y: pasteButton.frame.midY)
+        XCTAssertTrue(keyboard.hitTest(pasteCenter, with: nil) === pasteControl)
+
+        // Switching to an image-only clipboard keeps Paste dimmed and routes taps/VoiceOver to KeyButton.
+        fakeImageOnly = true
+        fakeChangeCount = 2
+        keyboard.sync(cursorMoved: true)
+        await bar.pendingUpdate()
+        XCTAssertFalse(pasteControl.isEnabled)
+        XCTAssertNil(pasteControl.target)
+        XCTAssertFalse(pasteControl.isUserInteractionEnabled)
+        XCTAssertTrue(pasteButton.isAccessibilityElement)
+        XCTAssertTrue(pasteButton.preferredToolbarHitTarget === pasteButton)
+        XCTAssertTrue(keyboard.hitTest(pasteCenter, with: nil) === pasteButton)
+
+        // Tapping Paste shows a non-blocking hint in the suggestion bar instead of hiding the keyboard.
+        _ = pasteButton.accessibilityActivate()
+        XCTAssertFalse(pasteButton.isHidden)
+        XCTAssertEqual(bar.activeHint, "Tap text field to paste images")
+        XCTAssertTrue(bar.visibleButtons.isEmpty)
+
+        // After the transient duration, the hint clears and restores suggestions.
+        try await Task.sleep(for: .milliseconds(160))
+        await bar.pendingUpdate()
+        XCTAssertNil(bar.activeHint)
+        XCTAssertFalse(bar.visibleButtons.isEmpty)
+
+        // Typing/updating suggestions clears an active hint immediately.
+        _ = pasteButton.accessibilityActivate()
+        XCTAssertEqual(bar.activeHint, "Tap text field to paste images")
+        host.beforeCursor = "Hell"
+        keyboard.sync()
+        XCTAssertNil(bar.activeHint)
+        await bar.pendingUpdate()
+        XCTAssertFalse(bar.visibleButtons.isEmpty)
+
+        // When no suggestions were visible before the hint, dismissing the hint must not resurrect stale slots.
+        host.allowsCorrection = false
+        keyboard.sync(cursorMoved: true)
+        XCTAssertTrue(bar.visibleButtons.isEmpty)
+        _ = pasteButton.accessibilityActivate()
+        XCTAssertEqual(bar.activeHint, "Tap text field to paste images")
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertNil(bar.activeHint)
+        XCTAssertTrue(bar.visibleButtons.isEmpty)
+
+        // Preserving showingSwipe across a hint ensures startEditing() clears stale dictation actions
+        // even in a field where corrections are disabled (context stays nil).
+        bar.showDictationActions([("Undo", "Undo dictation")]) { _ in }
+        XCTAssertEqual(bar.visibleButtons.count, 1)
+        _ = pasteButton.accessibilityActivate()
+        XCTAssertEqual(bar.activeHint, "Tap text field to paste images")
+        keyboard.startEditing()
+        XCTAssertNil(bar.activeHint)
+        XCTAssertTrue(bar.visibleButtons.isEmpty)
+
+        // Copying text again restores UIPasteControl ownership immediately.
+        fakeImageOnly = false
+        fakeChangeCount = 3
+        keyboard.sync(cursorMoved: true)
+        let restoredControl = try XCTUnwrap(pasteButton.pasteControl)
+        XCTAssertTrue(restoredControl.isEnabled)
+        XCTAssertTrue(restoredControl.target === pasteButton)
+        XCTAssertTrue(restoredControl.isUserInteractionEnabled)
+        XCTAssertFalse(pasteButton.isAccessibilityElement)
+        XCTAssertTrue(keyboard.hitTest(pasteCenter, with: nil) === restoredControl)
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    @MainActor
+    func testPasteControlRefreshesOnExternalChangeCountActivationAndFullAccess() async throws {
+        var fakeChangeCount = 10
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasFullAccess = true
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 255))
+        let keyboard = KeyboardView(
+            frame: window.bounds,
+            userDictionary: .shared,
+            pasteChangeCount: { fakeChangeCount },
+            pasteHasImageOnly: { false },
+            pasteMonitorInterval: .milliseconds(30)
+        )
+        keyboard.host = host
+        window.addSubview(keyboard)
+        keyboard.layoutIfNeeded()
+
+        let pasteButton = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste })
+        let initialControl = try XCTUnwrap(pasteButton.pasteControl)
+        XCTAssertTrue(initialControl.isEnabled)
+        XCTAssertTrue(initialControl.target === pasteButton)
+
+        // Ordinary typing (cursorMoved: false) does not churn UIPasteControl even if changeCount increments.
+        fakeChangeCount = 11
+        keyboard.sync(cursorMoved: false)
+        XCTAssertTrue(pasteButton.pasteControl === initialControl)
+
+        // Cursor/selection change with a new external changeCount immediately refreshes UIPasteControl
+        // while keeping the KeyButton itself reused.
+        keyboard.sync(cursorMoved: true)
+        let afterCursorControl = try XCTUnwrap(pasteButton.pasteControl)
+        XCTAssertFalse(afterCursorControl === initialControl)
+        XCTAssertTrue(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .paste } === pasteButton)
+        XCTAssertEqual(afterCursorControl.frame, pasteButton.bounds)
+
+        // While active, the monitor detects external clipboard copies (e.g. message bubble Copy or
+        // Universal Clipboard) even when no cursor or host lifecycle callback fires.
+        keyboard.setClipboardActive(true)
+        let afterActivateControl = try XCTUnwrap(pasteButton.pasteControl)
+        XCTAssertFalse(afterActivateControl === afterCursorControl)
+
+        fakeChangeCount = 12
+        try await Task.sleep(for: .milliseconds(120))
+        let afterMonitorControl = try XCTUnwrap(pasteButton.pasteControl)
+        XCTAssertFalse(afterMonitorControl === afterActivateControl)
+
+        // Deactivating stops the monitor so off-screen clipboard changes do not churn the control.
+        keyboard.setClipboardActive(false)
+        fakeChangeCount = 13
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(pasteButton.pasteControl === afterMonitorControl)
     }
     #endif
 
@@ -9018,6 +11596,53 @@ final class KeyboardToolsTests: XCTestCase {
         XCTAssertEqual(decoded.oneHanded, .off)
     }
 
+    @MainActor
+    func testOneHandedSymbolHintsStayClearOfLetters() throws {
+        @MainActor func ink(_ label: UILabel) throws -> CGRect {
+            let text = try XCTUnwrap(label.text)
+            let font = try XCTUnwrap(label.font)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            let glyphs = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+            let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+            let baseline = label.frame.midY - font.lineHeight / 2 + font.ascender
+            return CGRect(x: label.frame.midX - advance / 2 + glyphs.minX, y: baseline - glyphs.maxY,
+                          width: glyphs.width, height: glyphs.height)
+        }
+
+        for (width, compactHeight) in [(320.0, false), (375, false), (390, false), (430, false), (844, true)] {
+            let layout = KeyboardLayout(
+                size: CGSize(width: width, height: KeyboardLayout.preferredHeight(width: width, compactHeight: compactHeight)),
+                layer: .letters,
+                showsGlobe: false,
+                oneHanded: .right
+            )
+            for placement in layout.placements() where placement.key.isLetter {
+                let alternate = try XCTUnwrap(placement.key.alternate)
+                for shift in [TypingState.Shift.off, .once] {
+                    let button = KeyButton(key: placement.key, inToolbar: false, theme: .classic)
+                    button.configure(shift: shift, layer: .letters, returnType: .default, showHints: true)
+                    button.frame = placement.frame
+                    button.layoutIfNeeded()
+
+                    let cap = try XCTUnwrap(button.subviews.first { view in view.subviews.contains { $0 is UILabel } })
+                    let labels = cap.subviews.compactMap { $0 as? UILabel }
+                    let hint = try XCTUnwrap(labels.first { $0.text == alternate })
+                    let letter = try XCTUnwrap(labels.first { $0 !== hint && $0.text != nil })
+                    let letterInk = try ink(letter)
+                    let hintInk = try ink(hint)
+                    let hintSize = hint.font.pointSize
+                    let letterSize = letter.font.pointSize
+                    let bounds = cap.bounds
+                    let context = "\(letter.text ?? "") and \(alternate) at width \(width), cap \(bounds.size)"
+                    XCTAssertTrue(bounds.contains(hintInk), "Hint leaves the cap: \(context)")
+                    XCTAssertTrue(bounds.contains(letterInk), "Letter leaves the cap: \(context)")
+                    XCTAssertLessThanOrEqual(hintSize, letterSize * 0.6, "Hint too large: \(context)")
+                    XCTAssertFalse(letterInk.insetBy(dx: -0.5, dy: -0.5).intersects(hintInk), "Hint crowds letter: \(context)")
+                }
+            }
+        }
+    }
+
     func testOneHandedLayoutGeometryAcrossWidthsAndTools() throws {
         for width in [320.0, 375, 390, 402, 430, 466, 640, 669, 801, 951, 1024] {
             let height = KeyboardLayout.preferredHeight(width: width, compactHeight: false)
@@ -9060,7 +11685,6 @@ final class KeyboardToolsTests: XCTestCase {
 
                         let toolbarFrames = [
                             layout.settingsFrame,
-                            layout.clipboardFrame,
                             layout.emojiFrame,
                             layout.suggestionFrame,
                             layout.dismissFrame
@@ -9910,6 +12534,84 @@ final class KeyboardToolsTests: XCTestCase {
 
     #if !targetEnvironment(macCatalyst)
     @MainActor
+    func testInstalledKeyboardRestoresPreferredHeightAfterSwitching() throws {
+        let controller = KeyboardViewController()
+        controller.loadViewIfNeeded()
+        let input = try XCTUnwrap(controller.inputView)
+        let keyboard = try XCTUnwrap(input.subviews.compactMap { $0 as? KeyboardView }.first)
+        let width: CGFloat = 801
+        let target = KeyboardLayout.preferredHeight(
+            width: width, compactHeight: controller.traitCollection.verticalSizeClass == .compact,
+            height: keyboard.preferences.height, numberRow: keyboard.preferences.numbers
+        )
+        // Reattach the same controller with room left over for a prediction strip.
+        for extra: CGFloat in [0, 37] {
+            let incoming = CGSize(width: width, height: target + extra)
+            input.frame = CGRect(origin: .zero, size: incoming)
+            controller.preferredContentSize = incoming
+            controller.beginAppearanceTransition(true, animated: false)
+            controller.endAppearanceTransition()
+
+            let fitting = input.systemLayoutSizeFitting(
+                CGSize(width: width, height: 0),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            )
+            XCTAssertEqual(fitting.height, target)
+            XCTAssertEqual(controller.preferredContentSize.height, target)
+            XCTAssertEqual(controller.preferredContentSize.width, width)
+            controller.beginAppearanceTransition(false, animated: false)
+            controller.endAppearanceTransition()
+        }
+    }
+
+    // The host drops a stale prediction bar only when our height really changes,
+    // so each appearance must publish several changes and end on the exact height.
+    @MainActor
+    func testInstalledKeyboardChangesHeightAfterAppearingThenRestoresIt() async throws {
+        let controller = KeyboardViewController()
+        XCTAssertTrue(controller.remeasureDelays.count.isMultiple(of: 2))
+        // Later changes must outlast a slow handoff from Apple's keyboard.
+        XCTAssertGreaterThanOrEqual(controller.remeasureDelays.reduce(0, +), 7_000)
+        controller.remeasureDelays = controller.remeasureDelays.map { _ in 150 }
+        let expected = controller.remeasureDelays.count + 1
+        controller.loadViewIfNeeded()
+        let input = try XCTUnwrap(controller.inputView)
+        input.frame = CGRect(x: 0, y: 0, width: 801, height: 255)
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+        let target = controller.preferredContentSize.height
+        let keyboard = try XCTUnwrap(input.subviews.compactMap { $0 as? KeyboardView }.first)
+        var heights = [target]
+        let deadline = ContinuousClock.now + .seconds(10)
+        while heights.count < expected, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            let fitting = input.systemLayoutSizeFitting(
+                CGSize(width: 801, height: 0),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height
+            if fitting != heights.last {
+                heights.append(fitting)
+                // Resizing the keyboard itself would drop a swipe in progress.
+                input.frame.size.height = fitting
+                input.layoutIfNeeded()
+                XCTAssertEqual(keyboard.bounds.height, target)
+                XCTAssertEqual(keyboard.frame.maxY, fitting, accuracy: 0.001)
+            }
+        }
+        controller.beginAppearanceTransition(false, animated: false)
+        controller.endAppearanceTransition()
+        XCTAssertEqual(heights.count, expected, "\(heights)")
+        for (index, height) in heights.enumerated() {
+            if index.isMultiple(of: 2) {
+                XCTAssertEqual(height, target)
+            } else {
+                XCTAssertGreaterThan(height, target)
+                XCTAssertLessThanOrEqual(height, target + 1)
+            }
+        }
+    }
+
+    @MainActor
     func testKeyboardViewControllerStartupAndTextDidChangeHandleNilDocumentIdentifier() {
         let controller = KeyboardViewController()
         controller.loadViewIfNeeded()
@@ -10062,5 +12764,2654 @@ final class KeyboardToolsTests: XCTestCase {
         XCTAssertEqual(ContextLanguageModel.shared.nextWordPredictions(in: contextBefore, limit: 5), nextBefore)
         XCTAssertEqual(SwipeLexicon.shared.completions(forPrefix: "th", limit: 5).map(\.word), swipeBefore.map(\.word))
         XCTAssertEqual(EmojiCatalog.shared.search("monkey"), emojiBefore)
+    }
+}
+
+@MainActor
+final class PhraseLearningTests: XCTestCase {
+    private func context(_ text: String, after: String = "") throws -> WordContext {
+        try XCTUnwrap(WordContext(before: text, after: after, selected: false, shift: .off))
+    }
+
+    private func makeLearning(at url: URL = URL.temporaryDirectory.appending(path: UUID().uuidString)) throws -> PhraseLearning {
+        let suite = "PhraseLearningTests." + url.lastPathComponent
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        return PhraseLearning(url: url, defaults: defaults)
+    }
+
+    func testRepeatedPhrasesPredictWordsAndCompletionsInContext() throws {
+        let learning = try makeLearning()
+        defer { try? learning.setEnabled(false) }
+        let engine = Completions(phraseLearning: learning)
+        learning.edit(inserting: "Afternoon coffee break.")
+        XCTAssertEqual(learning.suggestions(for: try context("afternoon ")), [])
+        learning.edit(inserting: "afternoon coffee break ")
+        for _ in 0..<3 { learning.edit(inserting: "coffee shop ") }
+
+        XCTAssertEqual(engine.suggestions(for: try context("Afternoon ")).prefix(2), ["coffee", "coffee break"])
+        XCTAssertEqual(engine.suggestions(for: try context("afternoon co")), ["co", "coffee", "coffee break"])
+        XCTAssertEqual(engine.suggestions(for: try context("Aft")).prefix(2), ["Aft", "Afternoon coffee"])
+        XCTAssertEqual(engine.suggestions(for: try context("coffee ")).first, "shop")
+        XCTAssertEqual(engine.suggestions(for: try context("afternoon coffee ")).first, "break")
+        XCTAssertEqual(engine.suggestions(for: try context("coffee br"))[1], "break")
+        XCTAssertEqual(learning.suggestions(for: try context("coffee. ")), [])
+        XCTAssertEqual(learning.suggestions(for: try context("coffee ", after: " later")), [])
+        XCTAssertEqual(learning.suggestions(for: try context("coffee z")), [])
+        XCTAssertEqual(learning.suggestions(for: try context("coffee break")), [])
+
+        // Literal, personal completion and pending correction all fit in three slots.
+        for _ in 0..<2 { learning.edit(inserting: "try tehran ") }
+        let typo = try context("try teh")
+        let result = engine.suggestions(for: typo, autoCorrect: true)
+        XCTAssertEqual(result.words, ["teh", "the", "tehran"])
+        XCTAssertEqual(result.autoCorrectIndex, 1)
+        XCTAssertEqual(engine.correction(for: typo), "the")
+
+        for _ in 0..<2 { learning.edit(inserting: "teh teh ") }
+        let opening = try context("Teh")
+        XCTAssertEqual(engine.suggestions(for: opening, autoCorrect: true).words, ["Teh", "The", "Teh teh"])
+        XCTAssertEqual(engine.suggestions(for: opening, autoCorrect: false).words, ["Teh", "The", "Teh teh"])
+    }
+
+    func testDefaultOnPersistenceAndErasureIncludingQueuedWrite() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let first = try makeLearning(at: url)
+        XCTAssertTrue(first.enabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        defer { try? first.setEnabled(false) }
+        let prefix = try context("purple ")
+        first.edit(inserting: "purple kayak ")
+        XCTAssertEqual(first.suggestions(for: prefix), [])
+        first.flush()
+        let second = try makeLearning(at: url)
+        XCTAssertTrue(second.enabled)
+        XCTAssertNil(try Data(contentsOf: url).range(of: Data("kayak".utf8)))
+        second.edit(inserting: "Purple kayak!")
+        second.flush()
+        let third = try makeLearning(at: url)
+        XCTAssertEqual(third.suggestions(for: prefix), ["kayak"])
+        third.edit(inserting: "purple kayak ")
+        third.flush()
+        third.edit(inserting: "purple kayak ")
+        try third.setEnabled(false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(third.suggestions(for: prefix), [])
+
+        let disabled = try makeLearning(at: url)
+        XCTAssertFalse(disabled.enabled)
+        for _ in 0..<2 { disabled.edit(inserting: "purple kayak ") }
+        disabled.flush()
+        XCTAssertEqual(disabled.suggestions(for: prefix), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try disabled.setEnabled(true)
+        let restarted = try makeLearning(at: url)
+        XCTAssertTrue(restarted.enabled)
+        XCTAssertEqual(restarted.suggestions(for: prefix), [])
+    }
+
+    func testFrequentPhrasesSurviveCachePruning() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let learning = try makeLearning(at: url)
+        defer { try? learning.setEnabled(false) }
+        for _ in 0..<6 { learning.edit(inserting: "purple kayak ") }
+        let letters = Array("abcdefghijklmnopqrstuvwxyz")
+        for index in 0..<520 {
+            let suffix = String([letters[index / 26], letters[index % 26]])
+            for _ in 0..<2 { learning.edit(inserting: "purple item" + suffix + " ") }
+        }
+        learning.flush()
+        let restored = try makeLearning(at: url)
+        XCTAssertEqual(restored.suggestions(for: try context("purple ")).first, "kayak")
+        let saved = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+        let counts = try XCTUnwrap((saved as? [String: Any])?["counts"] as? [String: Int])
+        XCTAssertLessThanOrEqual(counts.count, 512)
+    }
+
+    func testBoundariesExclusionsAndUndo() throws {
+        let learning = try makeLearning()
+        defer { try? learning.setEnabled(false) }
+        for _ in 0..<2 {
+            for phrase in ["blue. boat ", "blue\nboat ", "blue, boat ", "blue boat@example.org ",
+                           "blue boat.name@example.org ", "blue boat.example ", "blue #boat ",
+                           "blue boat123 ", "blue boat_name ", "blue ofthe "] {
+                learning.edit(inserting: phrase)
+            }
+            learning.edit(inserting: "we’ll sail ")
+        }
+        XCTAssertEqual(learning.suggestions(for: try context("blue ")), [])
+        XCTAssertEqual(learning.suggestions(for: try context("we'll ")), ["sail"])
+        for _ in 0..<2 {
+            let domain = PhraseLearning.Input()
+            learning.edit(domain, inserting: "blue boat.")
+            learning.edit(domain, deleting: 0, inserting: "org ")
+        }
+        XCTAssertEqual(learning.suggestions(for: try context("blue ")), [])
+        let run = PhraseLearning.Input()
+        learning.edit(run, inserting: "blue boat ")
+        learning.edit(run, deleting: 1, inserting: "")
+        learning.edit(run, inserting: ".")
+        XCTAssertEqual(learning.suggestions(for: try context("blue ")), [])
+    }
+
+    @MainActor
+    private final class Fixture {
+        let host = MockKeyboardHost()
+        let learning: PhraseLearning
+        let keyboard: KeyboardView
+        let bar: SuggestionBar
+
+        init(learning: PhraseLearning, autoCorrect: Bool = false) throws {
+            self.learning = learning
+            var settings = KeyboardPreferences()
+            settings.autoCorrect = autoCorrect
+            settings.swipe = true
+            settings.doubleSpace = true
+            settings.autoCapitalize = false
+            keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266),
+                                    userDictionary: .shared, phraseLearning: learning, loadPreferences: { settings })
+            keyboard.host = host
+            keyboard.layoutIfNeeded()
+            bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+        }
+
+        func start(_ text: String = "") {
+            host.beforeCursor = text
+            keyboard.startEditing()
+        }
+
+        func button(_ key: Key) throws -> KeyButton {
+            try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == key })
+        }
+
+        func press(_ key: Key) throws {
+            try button(key).onPress?(key, nil)
+        }
+
+        func type(_ text: String) throws {
+            for ch in text { try press(ch == " " ? .space : .text(String(ch))) }
+        }
+    }
+
+    func testKeyboardLearnsOnlyItsOwnContinuousTypingAndAcceptsPhrase() async throws {
+        let f = try Fixture(learning: makeLearning())
+        defer { try? f.learning.setEnabled(false) }
+        for _ in 0..<2 {
+            f.start("purple ")
+            try f.type("kayak ")
+            f.start()
+            try f.button(.paste).onPaste?("purple kayak")
+            try f.press(.space)
+            f.start()
+            f.host.hasSelection = true
+            f.host.selectedText = "old"
+            try f.type("purple kayak ")
+            f.start()
+            try f.type("purple ")
+            f.host.documentIdentifier = UUID()
+            try f.type("kayak ")
+            f.start()
+            try f.type("purple ")
+            f.host.beforeCursor = "changed purple "
+            try f.type("kayak ")
+            f.start()
+            try f.type("purple ")
+            f.keyboard.cursorDidMove()
+            try f.type("kayak ")
+            f.start()
+            f.host.isSensitiveField = true
+            try f.type("purple kayak ")
+            f.host.isSensitiveField = false
+            f.host.allowsCorrection = false
+            f.start()
+            try f.type("purple kayak ")
+            f.host.allowsCorrection = true
+            f.start()
+            f.host.afterCursor = " later"
+            try f.type("purple kayak ")
+            f.host.afterCursor = ""
+        }
+        XCTAssertEqual(f.learning.suggestions(for: try context("purple ")), [])
+        f.host.contextLimit = 22
+        for _ in 0..<2 {
+            f.start()
+            try f.type("during the long purple kayak trip.")
+        }
+        f.host.contextLimit = nil
+        f.start()
+        try f.type("purple ka")
+        await f.bar.pendingUpdate()
+        let phrase = try XCTUnwrap(f.bar.visibleButtons.first { $0.title(for: .normal) == "kayak trip" })
+        phrase.sendActions(for: .touchUpInside)
+        XCTAssertEqual(f.host.beforeCursor, "purple kayak trip ")
+        try f.press(.text("."))
+        XCTAssertEqual(f.host.beforeCursor, "purple kayak trip.")
+        f.start("purple ")
+        await f.bar.pendingUpdate()
+        XCTAssertEqual(f.bar.visibleButtons.first?.title(for: .normal), "kayak")
+        f.host.isSensitiveField = true
+        f.keyboard.sync()
+        XCTAssertTrue(f.bar.visibleButtons.isEmpty)
+    }
+
+    func testUndoSurvivesSlidingWindowsLongRunsAndSettings() throws {
+        for (limit, text, visitSettings) in [
+            (22, "during the long purple kayak ", false),
+            (0, "purple kayak " + String(repeating: "small boats drift gently ", count: 6), false),
+            (0, "purple kayak ", true)
+        ] {
+            let f = try Fixture(learning: makeLearning())
+            defer { try? f.learning.setEnabled(false) }
+            if limit > 0 { f.host.contextLimit = limit }
+            f.start()
+            let prefix = try context("purple ")
+            for _ in 0..<2 {
+                try f.type(text)
+                if visitSettings {
+                    f.keyboard.showSettings()
+                    let settings = try XCTUnwrap(f.keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+                    settings.onDone?()
+                }
+                for _ in text { try f.press(.backspace) }
+                XCTAssertEqual(f.host.beforeCursor, "")
+            }
+            try f.type("purple kayak ")
+            XCTAssertEqual(f.learning.suggestions(for: prefix), [], text)
+            try f.type("purple kayak ")
+            XCTAssertEqual(f.learning.suggestions(for: prefix).first, "kayak", text)
+        }
+    }
+
+    func testSwitchingLearningOffAndOnBreaksTheCurrentRun() throws {
+        let f = try Fixture(learning: makeLearning())
+        defer { try? f.learning.setEnabled(false) }
+        f.start()
+        try f.type("purple ")
+        try f.learning.setEnabled(false)
+        try f.learning.setEnabled(true)
+        try f.type("kayak purple kayak ")
+        XCTAssertEqual(f.learning.suggestions(for: try context("purple ")), [])
+    }
+
+    func testDeletingDoubleSpacePeriodRetractsPhrase() throws {
+        let f = try Fixture(learning: makeLearning())
+        defer { try? f.learning.setEnabled(false) }
+        f.start()
+        let prefix = try context("purple ")
+        for _ in 0..<2 {
+            try f.type("purple kayak  ")
+            XCTAssertEqual(f.host.beforeCursor, "purple kayak. ")
+            for _ in "purple kayak. " { try f.press(.backspace) }
+            XCTAssertEqual(f.host.beforeCursor, "")
+        }
+        XCTAssertEqual(f.learning.suggestions(for: prefix), [])
+
+        try f.type("purple kayak  ")
+        XCTAssertEqual(f.learning.suggestions(for: prefix), [])
+        try f.type("purple kayak  ")
+        XCTAssertEqual(f.learning.suggestions(for: prefix), ["kayak"])
+    }
+
+    func testKeyboardCountsFinalCorrectionAndSwipeOnly() throws {
+        let f = try Fixture(learning: makeLearning(), autoCorrect: true)
+        defer { try? f.learning.setEnabled(false) }
+        for _ in 0..<2 {
+            f.start()
+            try f.type("try teh ")
+            XCTAssertEqual(f.host.beforeCursor, "try the ")
+            try f.press(.backspace)
+            XCTAssertEqual(f.host.beforeCursor, "try teh")
+        }
+        XCTAssertEqual(f.learning.suggestions(for: try context("try ")), [])
+        for _ in 0..<2 {
+            f.start()
+            try f.type("try teh ")
+            f.start()
+            try f.type("go ")
+            let t = try f.button(.text("t")).center, o = try f.button(.text("o")).center
+            XCTAssertTrue(f.keyboard.commitSwipe([t, CGPoint(x: (t.x + o.x) / 2, y: (t.y + o.y) / 2), o]))
+            try f.press(.space)
+            XCTAssertEqual(f.host.beforeCursor, "go to ")
+        }
+        XCTAssertEqual(f.learning.suggestions(for: try context("try ")), ["the"])
+        XCTAssertEqual(f.learning.suggestions(for: try context("go ")), ["to"])
+    }
+}
+
+final class ThemePackTests: XCTestCase {
+    private final class InMemoryThemeSharedStore: ThemeSharedStore {
+        var stored: ThemeStore.StoredState?
+        func read() -> ThemeStore.StoredState? { stored }
+        func write(_ state: ThemeStore.StoredState) { stored = state }
+    }
+
+    private actor MockItermTransport: ItermColorSchemeTransport {
+        typealias Handler = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+        private let handler: Handler
+        private(set) var requestCount = 0
+
+        init(handler: @escaping Handler) {
+            self.handler = handler
+        }
+
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            requestCount += 1
+            return try await handler(request)
+        }
+    }
+
+    func testBuiltInThemePackResolvesAliasesAndMeetsContrastThresholds() {
+        XCTAssertEqual(ColorThemes.darkThemes.count, 11)
+        XCTAssertEqual(ColorThemes.lightThemes.count, 9)
+        XCTAssertEqual(ColorThemes.all.count, 20)
+        XCTAssertEqual(Set(ColorThemes.all.map(\.id)).count, ColorThemes.all.count)
+
+        // MonkeySSH IDs and legacy aliases resolve to built-in themes.
+        XCTAssertEqual(ColorThemes.theme(id: "monkeyssh-dark")?.id, ColorThemes.monkeyDark.id)
+        XCTAssertEqual(ColorThemes.theme(id: "monkeyssh-light")?.id, ColorThemes.monkeyLight.id)
+        XCTAssertEqual(ColorThemes.theme(id: "dracula")?.id, ColorThemes.dracula.id)
+        XCTAssertEqual(ColorThemes.theme(id: "ocean-dark")?.id, ColorThemes.solarizedDark.id)
+        XCTAssertNil(ColorThemes.theme(id: "nonexistent-theme"))
+
+        for theme in ColorThemes.all {
+            let palette = theme.keyboardPalette
+            XCTAssertGreaterThanOrEqual(
+                palette.keyTextRGB.contrastRatio(with: palette.keyCapRGB),
+                4.5,
+                "Key text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.hintTextRGB.contrastRatio(with: palette.keyCapRGB),
+                4.5,
+                "Hint text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.keyTextRGB.contrastRatio(with: palette.pasteBackgroundRGB),
+                4.5,
+                "Paste control ink contrast failed for \(theme.name)"
+            )
+            let adaptivePasteSurface = palette.canvasRGB.blended(toward: palette.pasteBackgroundRGB, amount: 0.86)
+            XCTAssertGreaterThanOrEqual(
+                palette.keyTextRGB.contrastRatio(with: adaptivePasteSurface),
+                4.5,
+                "Adaptive paste control ink contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.modifierTextRGB.contrastRatio(with: palette.modifierCapRGB),
+                4.5,
+                "Modifier text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.actionTextRGB.contrastRatio(with: palette.actionCapRGB),
+                4.5,
+                "Action text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.onAccentRGB.contrastRatio(with: palette.accentRGB),
+                4.5,
+                "On-accent contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.suggestionTextRGB.contrastRatio(with: palette.canvasRGB),
+                4.5,
+                "Suggestion text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.pressPopupTextRGB.contrastRatio(with: palette.pressPopupFillRGB),
+                4.5,
+                "Popup text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.pressedKeyTextRGB.contrastRatio(with: palette.keyCapPressedRGB),
+                4.5,
+                "Pressed key text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.pressedHintTextRGB.contrastRatio(with: palette.keyCapPressedRGB),
+                4.5,
+                "Pressed hint text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.panelCardTextRGB.contrastRatio(with: palette.panelCardRGB),
+                4.5,
+                "Panel card primary text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.panelCardSecondaryTextRGB.contrastRatio(with: palette.panelCardRGB),
+                4.5,
+                "Panel card secondary text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.panelCardAccentRGB.contrastRatio(with: palette.panelCardRGB),
+                4.5,
+                "Panel card accent contrast failed for \(theme.name)"
+            )
+            let manualChipSurface = palette.panelCardRGB.blended(toward: palette.accentRGB, amount: 0.18)
+            XCTAssertGreaterThanOrEqual(
+                palette.panelCardAccentRGB.contrastRatio(with: manualChipSurface),
+                4.5,
+                "Panel card manual chip accent contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.panelPillTextRGB.contrastRatio(with: palette.panelPillFillRGB),
+                4.5,
+                "Panel pill primary text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.panelPillSecondaryTextRGB.contrastRatio(with: palette.panelPillFillRGB),
+                4.5,
+                "Panel pill secondary text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.panelSecondaryTextRGB.contrastRatio(with: palette.canvasRGB),
+                4.5,
+                "Canvas secondary text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                palette.pickerTextRGB.contrastRatio(with: palette.pickerSurfaceRGB),
+                4.5,
+                "Picker text contrast failed for \(theme.name)"
+            )
+            XCTAssertGreaterThan(
+                palette.keyCapRGB.contrastRatio(with: palette.canvasRGB),
+                1.05,
+                "Keycap must separate visually from canvas for \(theme.name)"
+            )
+        }
+    }
+
+    func testItermColorSchemeMetadataBuildsIDAndEncodedURL() {
+        let scheme = ItermColorSchemeMetadata.fromPath("schemes/GitHub Light Default.itermcolors")
+        XCTAssertEqual(scheme.id, "iterm2-github-light-default")
+        XCTAssertEqual(scheme.name, "GitHub Light Default")
+        XCTAssertEqual(
+            scheme.rawURL.absoluteString,
+            "https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/master/schemes/GitHub%20Light%20Default.itermcolors"
+        )
+
+        let plusScheme = ItermColorSchemeMetadata.fromPath("schemes/Monokai+ Pro.itermcolors")
+        XCTAssertEqual(plusScheme.id, "iterm2-monokai-plus-pro")
+    }
+
+    func testItermColorSchemeParserParsesValidAndRejectsInvalidPlists() throws {
+        let scheme = ItermColorSchemeMetadata.fromPath("schemes/Test Dark.itermcolors")
+        let theme = try ItermColorSchemeParser.parse(scheme: scheme, data: Data(sampleItermPlist().utf8))
+
+        XCTAssertEqual(theme.id, "iterm2-test-dark")
+        XCTAssertEqual(theme.name, "Test Dark")
+        XCTAssertTrue(theme.isDark)
+        XCTAssertTrue(theme.isCustom)
+        XCTAssertEqual(theme.foreground, RGBColor(argb: 0xFFFFFFFF))
+        XCTAssertEqual(theme.background, RGBColor(argb: 0xFF000000))
+        XCTAssertEqual(theme.cursor, RGBColor(argb: 0xFF808080))
+
+        XCTAssertThrowsError(
+            try ItermColorSchemeParser.parse(scheme: scheme, data: Data("<plist><dict></dict></plist>".utf8))
+        )
+    }
+
+    func testItermColorSchemeServiceSearchesDeduplicatesAndCaches() async throws {
+        let plistData = Data(sampleItermPlist().utf8)
+        let treeJSON = try JSONSerialization.data(withJSONObject: [
+            "tree": [
+                ["type": "blob", "path": "Dracula.itermcolors"],
+                ["type": "blob", "path": "Solarized Dark.itermcolors"],
+                ["type": "blob", "path": "README.md"],
+                ["type": "tree", "path": "extras"]
+            ]
+        ])
+
+        let transport = MockItermTransport { request in
+            let url = try XCTUnwrap(request.url)
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            if url.host == "api.github.com" {
+                XCTAssertTrue(url.path.hasSuffix("/git/trees/master:schemes"))
+                try await Task.sleep(for: .milliseconds(25))
+                return (treeJSON, response)
+            }
+            XCTAssertEqual(url.host, "raw.githubusercontent.com")
+            try await Task.sleep(for: .milliseconds(25))
+            return (plistData, response)
+        }
+
+        let service = ItermColorSchemeService(transport: transport)
+        async let firstSearch = service.searchSchemes("solar dark")
+        async let secondSearch = service.searchSchemes("dracula")
+        let (solarResults, draculaResults) = try await (firstSearch, secondSearch)
+
+        XCTAssertEqual(solarResults.map(\.name), ["Solarized Dark"])
+        XCTAssertEqual(solarResults.first?.id, "iterm2-solarized-dark")
+        XCTAssertEqual(draculaResults.map(\.name), ["Dracula"])
+        let countAfterSearches = await transport.requestCount
+        XCTAssertEqual(countAfterSearches, 1)
+
+        let scheme = try XCTUnwrap(solarResults.first)
+        async let firstLoad = service.loadTheme(for: scheme)
+        async let secondLoad = service.loadTheme(for: scheme)
+        let (loadedA, loadedB) = try await (firstLoad, secondLoad)
+        let loadedCached = try await service.loadTheme(for: scheme)
+
+        XCTAssertEqual(loadedA, loadedB)
+        XCTAssertEqual(loadedA, loadedCached)
+        let countAfterLoads = await transport.requestCount
+        XCTAssertEqual(countAfterLoads, 2)
+    }
+
+    @MainActor
+    func testThemeStoreSyncsSavesAndDeletesAcrossProcesses() throws {
+        let appSuite = "ThemeStoreApp.\(UUID().uuidString)"
+        let extSuite = "ThemeStoreExt.\(UUID().uuidString)"
+        let appDefaults = try XCTUnwrap(UserDefaults(suiteName: appSuite))
+        let extDefaults = try XCTUnwrap(UserDefaults(suiteName: extSuite))
+        defer {
+            appDefaults.removePersistentDomain(forName: appSuite)
+            extDefaults.removePersistentDomain(forName: extSuite)
+        }
+
+        let shared = InMemoryThemeSharedStore()
+        let appStore = ThemeStore(defaults: appDefaults, syncShared: true, sharedStore: shared)
+        let extStore = ThemeStore(defaults: extDefaults, syncShared: true, sharedStore: shared)
+
+        let imported = ColorThemes.dracula.withCustom(true)
+        let custom = ColorThemeData(
+            id: "iterm2-cyberdream",
+            name: "Cyberdream",
+            isDark: true,
+            isCustom: true,
+            foreground: imported.foreground,
+            background: imported.background,
+            cursor: imported.cursor,
+            selection: imported.selection,
+            black: imported.black,
+            red: imported.red,
+            green: imported.green,
+            yellow: imported.yellow,
+            blue: imported.blue,
+            magenta: imported.magenta,
+            cyan: imported.cyan,
+            white: imported.white,
+            brightBlack: imported.brightBlack,
+            brightRed: imported.brightRed,
+            brightGreen: imported.brightGreen,
+            brightYellow: imported.brightYellow,
+            brightBlue: imported.brightBlue,
+            brightMagenta: imported.brightMagenta,
+            brightCyan: imported.brightCyan,
+            brightWhite: imported.brightWhite
+        )
+
+        // Built-in IDs are not duplicated as custom themes.
+        _ = appStore.saveCustomTheme(imported)
+        XCTAssertTrue(appStore.customThemes.isEmpty)
+
+        // Custom imported themes sync to the extension store.
+        _ = appStore.saveCustomTheme(custom)
+        XCTAssertEqual(appStore.customThemes.map(\.id), ["iterm2-cyberdream"])
+
+        extStore.reload()
+        XCTAssertEqual(extStore.theme(id: "iterm2-cyberdream")?.name, "Cyberdream")
+
+        // Deletions propagate via tombstones.
+        appStore.deleteCustomTheme(id: "iterm2-cyberdream")
+        extStore.reload()
+        XCTAssertNil(extStore.theme(id: "iterm2-cyberdream"))
+        XCTAssertTrue(extStore.customThemes.isEmpty)
+    }
+
+    @MainActor
+    func testKeyboardPreferencesColorThemesPersistDecodeAndApplyByInterfaceStyle() throws {
+        let suite = "ColorThemePreferences.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = KeyboardPreferences(defaults: defaults)
+        XCTAssertNil(prefs.lightThemeID)
+        XCTAssertNil(prefs.darkThemeID)
+
+        prefs.lightThemeID = ColorThemes.solarizedLight.id
+        prefs.darkThemeID = ColorThemes.dracula.id
+        prefs.save(to: defaults)
+
+        let reloaded = KeyboardPreferences(defaults: defaults)
+        XCTAssertEqual(reloaded.lightThemeID, ColorThemes.solarizedLight.id)
+        XCTAssertEqual(reloaded.darkThemeID, ColorThemes.dracula.id)
+
+        // Launch-argument overrides take precedence over saved themes.
+        let overridden = KeyboardPreferences.load(
+            defaults: defaults,
+            arguments: ["lightColorTheme": "monkey-light", "darkColorTheme": "system"]
+        )
+        XCTAssertEqual(overridden.lightThemeID, "monkey-light")
+        XCTAssertNil(overridden.darkThemeID)
+
+        // Legacy JSON without lightThemeID/darkThemeID decodes cleanly with nil defaults.
+        let legacyJSON = Data("{\"height\":\"Standard\",\"tools\":\"Toolbar\",\"theme\":\"Classic\"}".utf8)
+        let decodedLegacy = try JSONDecoder().decode(KeyboardPreferences.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.theme, .classic)
+        XCTAssertNil(decodedLegacy.lightThemeID)
+        XCTAssertNil(decodedLegacy.darkThemeID)
+
+        // KeyboardView switches automatically between light and dark color themes when Pro is active.
+        let store = ThemeStore(defaults: defaults, syncShared: false)
+        let host = MockKeyboardHost()
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            themeStore: store,
+            loadPreferences: { reloaded }
+        )
+        keyboard.host = host
+        keyboard.overrideUserInterfaceStyle = .light
+        keyboard.applyTheme(.classic)
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.solarizedLight.id)
+        XCTAssertEqual(keyboard.backgroundColor, ColorThemes.solarizedLight.keyboardPalette.canvas)
+
+        keyboard.overrideUserInterfaceStyle = .dark
+        keyboard.applyTheme(.classic)
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.dracula.id)
+        XCTAssertEqual(keyboard.backgroundColor, ColorThemes.dracula.keyboardPalette.canvas)
+    }
+
+    @MainActor
+    func testKeyboardSettingsThemesTabSelectsAndPersistsPalette() throws {
+        let suite = "SettingsThemesTab.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = ThemeStore(defaults: defaults, syncShared: false)
+        var prefs = KeyboardPreferences(defaults: defaults)
+        let settings = KeyboardSettings(
+            preferences: prefs,
+            preview: true,
+            fullAccess: true,
+            themeStore: store
+        )
+        settings.overrideUserInterfaceStyle = .dark
+        settings.frame = CGRect(x: 0, y: 0, width: 390, height: 255)
+        settings.onChange = { prefs = $0 }
+        settings.layoutIfNeeded()
+
+        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+            var matches = [T]()
+            if let match = view as? T { matches.append(match) }
+            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
+            return matches
+        }
+
+        let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+            $0.numberOfSegments == 4 && $0.titleForSegment(at: 3) == "Themes"
+        })
+        tabBar.selectedSegmentIndex = 3
+        tabBar.sendActions(for: .valueChanged)
+        settings.layoutIfNeeded()
+
+        let slotControl = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.slot"
+        })
+        XCTAssertEqual(slotControl.selectedSegmentIndex, 1)
+        XCTAssertNil(findViews(of: UIControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.theme.monkey-light"
+        })
+
+        let draculaCard = try XCTUnwrap(findViews(of: UIControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.theme.iterm2-dracula"
+        })
+        draculaCard.sendActions(for: .touchUpInside)
+        XCTAssertEqual(prefs.darkThemeID, ColorThemes.dracula.id)
+        XCTAssertNil(prefs.lightThemeID)
+
+        // Switch the in-keyboard slot to Light while still in Dark Mode and pick a Light palette independently.
+        let reloadedSlot = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.slot"
+        })
+        reloadedSlot.selectedSegmentIndex = 0
+        reloadedSlot.sendActions(for: .valueChanged)
+        settings.layoutIfNeeded()
+
+        XCTAssertNotNil(findViews(of: UILabel.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.slotHint"
+        })
+        XCTAssertNil(findViews(of: UIControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.theme.iterm2-dracula"
+        })
+        let monkeyLightCard = try XCTUnwrap(findViews(of: UIControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.theme.monkey-light"
+        })
+        monkeyLightCard.sendActions(for: .touchUpInside)
+        XCTAssertEqual(prefs.lightThemeID, ColorThemes.monkeyLight.id)
+        XCTAssertEqual(prefs.darkThemeID, ColorThemes.dracula.id)
+
+        // Switch back to Dark and reset to System without clearing the Light slot.
+        let darkSlot = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.slot"
+        })
+        darkSlot.selectedSegmentIndex = 1
+        darkSlot.sendActions(for: .valueChanged)
+        settings.layoutIfNeeded()
+
+        let systemCard = try XCTUnwrap(findViews(of: UIControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.theme.system"
+        })
+        systemCard.sendActions(for: .touchUpInside)
+        XCTAssertNil(prefs.darkThemeID)
+        XCTAssertEqual(prefs.lightThemeID, ColorThemes.monkeyLight.id)
+    }
+
+    @MainActor
+    func testKeyboardSettingsThemesTabKeepsOppositeModeSelectionVisible() throws {
+        let suite = "SettingsThemesOpposite.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = ThemeStore(defaults: defaults, syncShared: false)
+        var prefs = KeyboardPreferences(defaults: defaults)
+        prefs.lightThemeID = ColorThemes.dracula.id
+        let settings = KeyboardSettings(
+            preferences: prefs,
+            preview: true,
+            fullAccess: true,
+            themeStore: store
+        )
+        settings.overrideUserInterfaceStyle = .light
+        settings.frame = CGRect(x: 0, y: 0, width: 390, height: 255)
+        settings.layoutIfNeeded()
+
+        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+            var matches = [T]()
+            if let match = view as? T { matches.append(match) }
+            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
+            return matches
+        }
+
+        let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+            $0.numberOfSegments == 4 && $0.titleForSegment(at: 3) == "Themes"
+        })
+        tabBar.selectedSegmentIndex = 3
+        tabBar.sendActions(for: .valueChanged)
+        settings.layoutIfNeeded()
+
+        let controls = findViews(of: UIControl.self, in: settings)
+        let activeDracula = try XCTUnwrap(controls.first {
+            $0.accessibilityIdentifier == "settings.theme.iterm2-dracula"
+        })
+        XCTAssertTrue(activeDracula.accessibilityTraits.contains(.selected))
+        XCTAssertNotNil(controls.first { $0.accessibilityIdentifier == "settings.theme.monkey-light" })
+        XCTAssertNil(controls.first { $0.accessibilityIdentifier == "settings.theme.iterm2-nord" })
+    }
+
+    func testItermColorSchemeParserConvertsDeclaredColorSpaceToSRGB() throws {
+        let p3Scheme = ItermColorSchemeMetadata.fromPath("schemes/Urban P3.itermcolors")
+        let p3Theme = try ItermColorSchemeParser.parse(
+            scheme: p3Scheme,
+            data: Data(sampleItermPlist(colorSpace: "P3", foreground: (0.1, 0.5, 0.8), background: (0.05, 0.08, 0.12)).utf8)
+        )
+        let rawSRGB = RGBColor(red: 0.1, green: 0.5, blue: 0.8)
+        // Display P3 (0.1, 0.5, 0.8) converts outside the raw tuple in sRGB (red clamps to 0, blue rises).
+        XCTAssertNotEqual(p3Theme.foreground, rawSRGB)
+        XCTAssertLessThan(p3Theme.foreground.redByte, rawSRGB.redByte)
+        XCTAssertGreaterThan(p3Theme.foreground.blueByte, rawSRGB.blueByte)
+
+        let calibratedScheme = ItermColorSchemeMetadata.fromPath("schemes/Calibrated.itermcolors")
+        let calibratedTheme = try ItermColorSchemeParser.parse(
+            scheme: calibratedScheme,
+            data: Data(sampleItermPlist(colorSpace: "Calibrated", foreground: (0.1, 0.5, 0.8), background: (0.0, 0.0, 0.0)).utf8)
+        )
+        XCTAssertNotEqual(calibratedTheme.foreground, rawSRGB)
+        XCTAssertGreaterThan(calibratedTheme.foreground.greenByte, rawSRGB.greenByte)
+
+        let srgbScheme = ItermColorSchemeMetadata.fromPath("schemes/Explicit sRGB.itermcolors")
+        let srgbTheme = try ItermColorSchemeParser.parse(
+            scheme: srgbScheme,
+            data: Data(sampleItermPlist(colorSpace: "sRGB", foreground: (0.1, 0.5, 0.8), background: (0.0, 0.0, 0.0)).utf8)
+        )
+        XCTAssertEqual(srgbTheme.foreground, rawSRGB)
+    }
+
+    func testSearchTermMatchingSupportsWhitespaceSeparatedTerms() {
+        XCTAssertTrue(ItermColorSchemeMetadata.matchesSearch("GitHub Dark Default", query: "github default"))
+        XCTAssertTrue(ItermColorSchemeMetadata.matchesSearch("GitHub Light Default", query: "  DEFAULT  github "))
+        XCTAssertFalse(ItermColorSchemeMetadata.matchesSearch("Dracula", query: "github default"))
+        XCTAssertTrue(ItermColorSchemeMetadata.matchesSearch("System Default", query: "system default"))
+        XCTAssertTrue(ItermColorSchemeMetadata.matchesSearch("Nord", query: "   "))
+    }
+
+    @MainActor
+    private func keyIcon(in view: UIView) -> UIImageView? {
+        for subview in view.subviews {
+            if let icon = subview as? UIImageView { return icon }
+            if let found = keyIcon(in: subview) { return found }
+        }
+        return nil
+    }
+
+    @MainActor
+    func testEnterKeyUsesIconsAndKeepsSpokenLabels() throws {
+        let cases: [(UIReturnKeyType, String?, String, Bool)] = [
+            (.default, "return", "Return", false),
+            (.search, "magnifyingglass", "Search", true),
+            (.google, "magnifyingglass", "Search", true),
+            (.yahoo, "magnifyingglass", "Search", true),
+            (.send, "paperplane.fill", "Send", true),
+            (.go, "arrow.right", "Go", true),
+            (.next, "arrow.right.to.line", "Next", true),
+            (.done, "checkmark", "Done", true),
+            (.continue, "arrow.right", "Continue", true),
+            (.join, nil, "Join", true)
+        ]
+        let button = KeyButton(key: .enter, inToolbar: false, theme: .classic)
+        button.frame = CGRect(x: 0, y: 0, width: 70, height: 48)
+        let icon = try XCTUnwrap(keyIcon(in: button))
+        func texts(in view: UIView) -> [String] {
+            view.subviews.flatMap { [($0 as? UILabel)?.text].compactMap { $0 } + texts(in: $0) }
+        }
+        for (type, symbol, label, isAction) in cases {
+            button.configure(shift: .off, layer: .letters, returnType: type, showHints: false)
+            if let symbol {
+                XCTAssertEqual(icon.image, try XCTUnwrap(UIImage(systemName: symbol)), label)
+                XCTAssertEqual(texts(in: button), [], label)
+                XCTAssertEqual(icon.tintColor, isAction ? .white : .label, label)
+            } else {
+                XCTAssertNil(icon.image, label)
+                XCTAssertEqual(texts(in: button), [label])
+            }
+            XCTAssertEqual(button.accessibilityLabel, label)
+            XCTAssertEqual(button.accessibilityIdentifier, "key." + label.lowercased())
+        }
+    }
+
+    @MainActor
+    func testKeyButtonPreservesAdaptiveEffectAndUsesPressedActionInk() throws {
+        let classicMonkeyLight = KeyboardAppearance(style: .classic, colorTheme: ColorThemes.monkeyLight)
+        let sendButton = KeyButton(key: .enter, inToolbar: false, appearance: classicMonkeyLight)
+        sendButton.configure(shift: .off, layer: .letters, returnType: .send, showHints: false)
+        sendButton.showsPressPopup = false
+
+        let icon = try XCTUnwrap(keyIcon(in: sendButton))
+        XCTAssertNotNil(icon.image)
+        let palette = ColorThemes.monkeyLight.keyboardPalette
+        XCTAssertEqual(icon.tintColor, palette.actionText)
+
+        sendButton.isHighlighted = true
+        XCTAssertEqual(icon.tintColor, palette.pressedKeyText)
+        XCTAssertGreaterThanOrEqual(palette.pressedKeyTextRGB.contrastRatio(with: palette.keyCapPressedRGB), 4.5)
+
+        sendButton.isHighlighted = false
+        XCTAssertEqual(icon.tintColor, palette.actionText)
+
+        let classicLetterButton = KeyButton(key: .text("q"), inToolbar: false, appearance: classicMonkeyLight)
+        classicLetterButton.configure(shift: .off, layer: .letters, returnType: .default, showHints: true)
+        classicLetterButton.showsPressPopup = false
+
+        func labelWithText(_ expected: String, in view: UIView) -> UILabel? {
+            for subview in view.subviews {
+                if let label = subview as? UILabel, label.text == expected { return label }
+                if let found = labelWithText(expected, in: subview) { return found }
+            }
+            return nil
+        }
+
+        let hintText = try XCTUnwrap(Key.text("q").alternate)
+        let hintLabel = try XCTUnwrap(labelWithText(hintText, in: classicLetterButton))
+        XCTAssertEqual(hintLabel.textColor, palette.hintText)
+
+        classicLetterButton.isHighlighted = true
+        XCTAssertEqual(hintLabel.textColor, palette.pressedHintText)
+        XCTAssertGreaterThanOrEqual(palette.pressedHintTextRGB.contrastRatio(with: palette.keyCapPressedRGB), 4.5)
+
+        classicLetterButton.isHighlighted = false
+        XCTAssertEqual(hintLabel.textColor, palette.hintText)
+
+        let adaptiveDracula = KeyboardAppearance(style: .adaptive, colorTheme: ColorThemes.dracula)
+        let letterButton = KeyButton(key: .text("a"), inToolbar: false, appearance: adaptiveDracula)
+        letterButton.configure(shift: .off, layer: .letters, returnType: .default, showHints: false)
+        letterButton.applyAppearance(adaptiveDracula)
+        if adaptiveDracula.usesAdaptiveMaterial {
+            let effectView = try XCTUnwrap(letterButton.capEffectView)
+            XCTAssertNotNil(effectView.effect)
+            let sentinel = UIBlurEffect(style: .prominent)
+            effectView.effect = sentinel
+            letterButton.applyAppearance(adaptiveDracula)
+            XCTAssertTrue(letterButton.capEffectView === effectView)
+            XCTAssertEqual(letterButton.capEffectView?.effect, sentinel)
+
+            letterButton.applyAppearance(KeyboardAppearance(style: .adaptive, colorTheme: ColorThemes.nord))
+            XCTAssertNotEqual(letterButton.capEffectView?.effect, sentinel)
+        }
+    }
+
+    @MainActor
+    func testKeyboardViewControllerAllowsOnlySettingsURL() throws {
+        XCTAssertTrue(KeyboardViewController.isAllowedURL(try XCTUnwrap(URL(string: UIApplication.openSettingsURLString))))
+        XCTAssertFalse(KeyboardViewController.isAllowedURL(try XCTUnwrap(URL(string: "monkeyboard://themes"))))
+        XCTAssertFalse(KeyboardViewController.isAllowedURL(try XCTUnwrap(URL(string: "https://example.com"))))
+    }
+
+    @MainActor
+    func testEmojiPanelApplyAppearancePreservesScrollOffset() throws {
+        let suite = "EmojiAppearanceScroll.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let panel = EmojiPanel(preferences: KeyboardPreferences(defaults: defaults))
+        panel.frame = CGRect(x: 0, y: 0, width: 390, height: 255)
+        panel.layoutIfNeeded()
+
+        func findCollectionView(in view: UIView) -> UICollectionView? {
+            if let cv = view as? UICollectionView { return cv }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        let grid = try XCTUnwrap(findCollectionView(in: panel))
+        let scrolled = CGPoint(x: 0, y: 120)
+        grid.contentOffset = scrolled
+
+        panel.applyAppearance(.defaultAdaptive)
+        XCTAssertEqual(grid.contentOffset.y, scrolled.y, accuracy: 0.5)
+
+        panel.applyAppearance(KeyboardAppearance(style: .classic, colorTheme: ColorThemes.dracula))
+        XCTAssertEqual(grid.contentOffset.y, scrolled.y, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testInstalledKeyboardColorThemesRequireProAccess() throws {
+        let suite = "ThemeProGating.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = KeyboardPreferences(defaults: defaults)
+        prefs.theme = .classic
+        prefs.lightThemeID = ColorThemes.monkeyLight.id
+        prefs.darkThemeID = ColorThemes.dracula.id
+        prefs.save(to: defaults, syncShared: false)
+
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasProAccess = false
+        host.hasFullAccess = true
+
+        let store = ThemeStore(defaults: defaults, sharedStore: InMemoryThemeSharedStore())
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            themeStore: store,
+            loadPreferences: { KeyboardPreferences(defaults: defaults) }
+        )
+        keyboard.persistsPreferences = false
+        keyboard.overrideUserInterfaceStyle = .dark
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+
+        func settingsTabs(in view: UIView) -> UISegmentedControl? {
+            if let control = view as? UISegmentedControl, control.accessibilityIdentifier == "settings.tabs" {
+                return control
+            }
+            for child in view.subviews {
+                if let found = settingsTabs(in: child) { return found }
+            }
+            return nil
+        }
+
+        // Without Pro, custom color themes stay off while Classic/Adaptive keycap style remains free.
+        XCTAssertNil(keyboard.currentAppearance.colorTheme)
+        XCTAssertEqual(keyboard.currentAppearance.style, .classic)
+        keyboard.reloadPreferences()
+        XCTAssertNil(keyboard.currentAppearance.colorTheme)
+
+        keyboard.showSettings()
+        let freeSettings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+        let freeTabs = try XCTUnwrap(settingsTabs(in: freeSettings))
+        XCTAssertEqual(freeTabs.numberOfSegments, 3)
+        XCTAssertNil(freeSettings.onOpenThemeBrowser)
+
+        // Enabling Pro immediately applies the saved Light/Dark color themes and restores the Themes tab.
+        host.hasProAccess = true
+        keyboard.proAccessDidChange()
+        XCTAssertNil(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.dracula.id)
+        XCTAssertEqual(keyboard.currentAppearance.style, .classic)
+
+        keyboard.overrideUserInterfaceStyle = .light
+        keyboard.updateTraitsIfNeeded()
+        keyboard.applyTheme()
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.monkeyLight.id)
+
+        keyboard.showSettings()
+        let proSettings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+        let proTabs = try XCTUnwrap(settingsTabs(in: proSettings))
+        XCTAssertEqual(proTabs.numberOfSegments, 4)
+        XCTAssertEqual(proTabs.titleForSegment(at: 3), "Themes")
+        // The installed keyboard must not offer to open the companion app, even with Full Access.
+        XCTAssertNil(proSettings.onOpenThemeBrowser)
+        proTabs.selectedSegmentIndex = 3
+        proTabs.sendActions(for: .valueChanged)
+
+        // Expiring Pro dismisses settings and reverts to System while preserving saved theme IDs.
+        host.hasProAccess = false
+        keyboard.proAccessDidChange()
+        XCTAssertNil(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+        XCTAssertNil(keyboard.currentAppearance.colorTheme)
+        XCTAssertEqual(keyboard.currentAppearance.style, .classic)
+        XCTAssertEqual(keyboard.preferences.lightThemeID, ColorThemes.monkeyLight.id)
+        XCTAssertEqual(keyboard.preferences.darkThemeID, ColorThemes.dracula.id)
+
+        // The companion app opens its own theme browser from the same settings page.
+        host.isPreview = true
+        host.hasProAccess = true
+        var opened = 0
+        keyboard.onOpenThemeBrowser = { opened += 1 }
+        keyboard.showSettings()
+        let previewSettings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+        try XCTUnwrap(previewSettings.onOpenThemeBrowser)()
+        XCTAssertEqual(opened, 1)
+    }
+
+    @MainActor
+    func testPasteControlUsesPasteSurfaceInkAndPasteUnavailablePanelRethemes() throws {
+        // Toolbar and key-row UIPasteControl both use keyText checked against the keyCap paste surface.
+        let solarized = ColorThemes.solarizedDark
+        let solarizedAppearance = KeyboardAppearance(style: .classic, colorTheme: solarized)
+        let toolbarPasteConfig = KeyButton.pasteControlConfiguration(for: solarizedAppearance, inToolbar: true)
+        let rowPasteConfig = KeyButton.pasteControlConfiguration(for: solarizedAppearance, inToolbar: false)
+        XCTAssertEqual(toolbarPasteConfig.baseForegroundColor, solarized.keyboardPalette.keyText)
+        XCTAssertEqual(rowPasteConfig.baseForegroundColor, solarized.keyboardPalette.keyText)
+        XCTAssertEqual(toolbarPasteConfig.baseBackgroundColor, solarized.keyboardPalette.pasteBackground)
+        XCTAssertEqual(rowPasteConfig.baseBackgroundColor, solarized.keyboardPalette.pasteBackground)
+
+        // Paste unavailable helper panel updates heading and message ink when Light/Dark mode changes while open.
+        let suite = "PastePanelRetheme.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = KeyboardPreferences(defaults: defaults)
+        prefs.theme = .classic
+        prefs.lightThemeID = ColorThemes.monkeyLight.id
+        prefs.darkThemeID = ColorThemes.monkeyDark.id
+        prefs.save(to: defaults, syncShared: false)
+
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasFullAccess = false
+        host.hasProAccess = true
+
+        let store = ThemeStore(defaults: defaults, sharedStore: InMemoryThemeSharedStore())
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            themeStore: store,
+            loadPreferences: { KeyboardPreferences(defaults: defaults) }
+        )
+        keyboard.persistsPreferences = false
+        keyboard.overrideUserInterfaceStyle = .light
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+
+        func labels(in view: UIView) -> [UILabel] {
+            var found: [UILabel] = []
+            if let label = view as? UILabel { found.append(label) }
+            for child in view.subviews { found.append(contentsOf: labels(in: child)) }
+            return found
+        }
+
+        func pasteButton(in view: UIView) -> KeyButton? {
+            if let button = view as? KeyButton, button.key == .paste { return button }
+            for child in view.subviews {
+                if let found = pasteButton(in: child) { return found }
+            }
+            return nil
+        }
+
+        let paste = try XCTUnwrap(pasteButton(in: keyboard))
+        paste.onPress?(.paste, nil)
+
+        let allLabels = labels(in: keyboard)
+        let heading = try XCTUnwrap(allLabels.first { $0.text == "Paste unavailable" })
+        let message = try XCTUnwrap(allLabels.first { ($0.text ?? "").contains("Allow Full Access") })
+
+        let lightPalette = KeyboardPalette(theme: ColorThemes.monkeyLight, systemBackdropIsDark: false)
+        XCTAssertEqual(heading.textColor, lightPalette.suggestionText)
+        XCTAssertEqual(message.textColor, lightPalette.panelSecondaryText)
+
+        keyboard.overrideUserInterfaceStyle = .dark
+        keyboard.applyTheme()
+        let darkPalette = KeyboardPalette(theme: ColorThemes.monkeyDark, systemBackdropIsDark: true)
+        XCTAssertEqual(heading.textColor, darkPalette.suggestionText)
+        XCTAssertEqual(message.textColor, darkPalette.panelSecondaryText)
+
+        // Switching back to System restores dynamic .label ink.
+        host.hasProAccess = false
+        keyboard.applyTheme()
+        XCTAssertEqual(heading.textColor, .label)
+        XCTAssertEqual(message.textColor, .label)
+    }
+
+    @MainActor
+    func testClearSystemBackdropCanvasAndSystemTrayContrast() throws {
+        let suite = "ClearSystemBackdrop.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = KeyboardPreferences(defaults: defaults)
+        prefs.lightThemeID = ColorThemes.solarizedLight.id
+        prefs.darkThemeID = ColorThemes.dracula.id
+        prefs.save(to: defaults, syncShared: false)
+
+        final class SystemBackdropHost: KeyboardHost {
+            let isPreview: Bool
+            let usesSystemKeyboardBackdrop = true
+            let hasProAccess = true
+            let hasFullAccess = true
+            var returnType: UIReturnKeyType = .default
+            var beforeCursor: String? = ""
+            var afterCursor: String? = ""
+            var hasSelection = false
+            var capitalization: UITextAutocapitalizationType = .sentences
+            var smartPeriod = true
+            var allowsCorrection = true
+            init(isPreview: Bool) { self.isPreview = isPreview }
+            func applyKeyboardSize(_ preferences: KeyboardPreferences) {}
+            func dismissKeyboard() {}
+            func apply(_ edit: TypingState.Edit) {}
+            func moveCursor(by offset: Int) {}
+            func configureGlobe(_ button: UIControl) {}
+        }
+
+        let store = ThemeStore(defaults: defaults, sharedStore: InMemoryThemeSharedStore())
+        for isPreview in [false, true] {
+            let host = SystemBackdropHost(isPreview: isPreview)
+            let keyboard = KeyboardView(
+                frame: CGRect(x: 0, y: 0, width: 801, height: 255),
+                userDictionary: .shared,
+                themeStore: store,
+                loadPreferences: { KeyboardPreferences(defaults: defaults) }
+            )
+            keyboard.persistsPreferences = false
+            keyboard.host = host
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                keyboard.overrideUserInterfaceStyle = style
+                for themeStyle in [KeyboardPreferences.Theme.adaptive, .classic] {
+                    keyboard.applyTheme(themeStyle)
+                    XCTAssertEqual(keyboard.backgroundColor, .clear)
+                    XCTAssertNil(keyboard.backdropView)
+                    XCTAssertNotNil(keyboard.currentAppearance.palette)
+                }
+            }
+        }
+
+        // Verify tray-level chrome colors remain WCAG legible on both light and dark
+        // system keyboard backdrops for every built-in theme (plus mid-gray custom imports),
+        // including mismatched slots.
+        let midGrayDarkImport = ColorThemeData(
+            id: "custom-mid-gray-dark",
+            name: "Mid Gray Dark",
+            isDark: true,
+            isCustom: true,
+            foreground: .white,
+            background: RGBColor(argb: 0xFF808080),
+            cursor: RGBColor(argb: 0xFFFFFF00),
+            selection: RGBColor(argb: 0xFF555555),
+            black: .black,
+            red: RGBColor(argb: 0xFFFF5555),
+            green: RGBColor(argb: 0xFF50FA7B),
+            yellow: RGBColor(argb: 0xFFFFFF00),
+            blue: RGBColor(argb: 0xFF6272A4),
+            magenta: RGBColor(argb: 0xFFFF79C6),
+            cyan: RGBColor(argb: 0xFF8BE9FD),
+            white: .white,
+            brightBlack: RGBColor(argb: 0xFF6272A4),
+            brightRed: RGBColor(argb: 0xFFFF6E6E),
+            brightGreen: RGBColor(argb: 0xFF69FF94),
+            brightYellow: RGBColor(argb: 0xFFFFFFA5),
+            brightBlue: RGBColor(argb: 0xFFD6ACFF),
+            brightMagenta: RGBColor(argb: 0xFFFF92DF),
+            brightCyan: RGBColor(argb: 0xFFA4FFFF),
+            brightWhite: .white
+        )
+        for systemDark in [false, true] {
+            let backdrop = systemDark
+                ? KeyboardPalette.darkSystemBackdropRGB
+                : KeyboardPalette.lightSystemBackdropRGB
+            for theme in ColorThemes.all + [midGrayDarkImport] {
+                let basePalette = theme.keyboardPalette
+                let palette = KeyboardPalette(theme: theme, systemBackdropIsDark: systemDark)
+                XCTAssertEqual(
+                    palette.actionCapRGB,
+                    basePalette.actionCapRGB,
+                    "Action cap should preserve theme accent for \(theme.name)"
+                )
+                XCTAssertEqual(
+                    palette.actionTextRGB,
+                    basePalette.actionTextRGB,
+                    "Action text should preserve theme accent ink for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.panelCardAccentRGB.contrastRatio(with: palette.panelCardRGB),
+                    4.5,
+                    "Panel card accent contrast failed for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.suggestionTextRGB.contrastRatio(with: backdrop),
+                    4.5,
+                    "Suggestion text contrast failed on \(systemDark ? "dark" : "light") system tray for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.suggestionSelectedRGB.contrastRatio(with: backdrop),
+                    4.5,
+                    "Selected suggestion contrast failed on \(systemDark ? "dark" : "light") system tray for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.panelSecondaryTextRGB.contrastRatio(with: backdrop),
+                    4.5,
+                    "Panel secondary text contrast failed on \(systemDark ? "dark" : "light") system tray for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.toolbarIconRGB.contrastRatio(with: backdrop),
+                    3.5,
+                    "Toolbar icon contrast failed on \(systemDark ? "dark" : "light") system tray for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.accentRGB.contrastRatio(with: backdrop),
+                    4.5,
+                    "Accent text contrast failed on \(systemDark ? "dark" : "light") system tray for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.accentRGB.contrastRatio(with: palette.panelPillFillRGB),
+                    4.5,
+                    "Accent contrast against pill/banner fill failed on \(systemDark ? "dark" : "light") system tray for \(theme.name)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.swipeTrailRGB.composited(over: backdrop).contrastRatio(with: backdrop),
+                    3.0,
+                    "Swipe trail composited contrast failed on \(systemDark ? "dark" : "light") system tray for \(theme.name)"
+                )
+                let trailVsKeyCap = palette.swipeTrailRGB.composited(over: palette.keyCapRGB)
+                    .contrastRatio(with: palette.keyCapRGB)
+                if let outline = palette.swipeTrailOutlineRGB {
+                    let outlineOverCap = outline.composited(over: palette.keyCapRGB)
+                    XCTAssertGreaterThanOrEqual(
+                        outlineOverCap.contrastRatio(with: palette.keyCapRGB),
+                        3.0,
+                        "Swipe trail outline contrast against keycap failed on \(systemDark ? "dark" : "light") tray for \(theme.name)"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        palette.swipeTrailRGB.composited(over: outlineOverCap).contrastRatio(with: outlineOverCap),
+                        3.0,
+                        "Swipe trail contrast against its outline failed on \(systemDark ? "dark" : "light") tray for \(theme.name)"
+                    )
+                } else {
+                    XCTAssertGreaterThanOrEqual(
+                        trailVsKeyCap,
+                        3.0,
+                        "Unoutlined swipe trail contrast against keycap failed on \(systemDark ? "dark" : "light") tray for \(theme.name)"
+                    )
+                }
+                XCTAssertGreaterThanOrEqual(
+                    palette.panelPillTextRGB.contrastRatio(with: palette.panelPillFillRGB),
+                    4.5,
+                    "Panel pill text contrast failed for \(theme.name)"
+                )
+            }
+        }
+
+        // Verify DictationPanel status dot uses the card-compatible accent on mismatched trays (e.g. Nord on Light).
+        let nordOnLight = KeyboardAppearance(style: .adaptive, colorTheme: ColorThemes.nord, systemBackdropIsDark: false)
+        let dictationPanel = DictationPanel(mode: .smart, hasProAccess: true)
+        dictationPanel.applyAppearance(nordOnLight)
+        dictationPanel.apply(state: .starting)
+        let statusDot = dictationPanel.subviews.flatMap { allSubviews(in: $0) }.first {
+            $0.layer.cornerRadius == 4 && $0.backgroundColor == nordOnLight.palette?.panelCardAccent
+        }
+        XCTAssertNotNil(statusDot)
+    }
+
+    @MainActor
+    private func allSubviews(in view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { allSubviews(in: $0) }
+    }
+
+    private final class InMemoryAppThemeOverrideStore: AppThemeOverrideSharedStore {
+        var records = [AppThemeOverride.Source: AppThemeOverride]()
+
+        func read(source: AppThemeOverride.Source) -> AppThemeOverride? {
+            records[source]
+        }
+
+        func write(_ override: AppThemeOverride, source: AppThemeOverride.Source) {
+            records[source] = override.withSource(source)
+        }
+
+        func clear(source: AppThemeOverride.Source) {
+            records.removeValue(forKey: source)
+        }
+    }
+
+    func testAppThemeOverrideDecodingExpirationAndTieBreaking() throws {
+        // Minimal JSON from a companion app (such as MonkeySSH) decodes with sensible defaults.
+        let minimalJSON = Data(#"{"themeId":"monkeyssh-dark","appName":"MonkeySSH","updatedAt":1000}"#.utf8)
+        let decoded = try JSONDecoder().decode(AppThemeOverride.self, from: minimalJSON)
+        XCTAssertEqual(decoded.themeID, "monkeyssh-dark")
+        XCTAssertFalse(decoded.useSystemTheme)
+        XCTAssertEqual(decoded.source, .companion)
+        XCTAssertEqual(decoded.mode, .all)
+        XCTAssertEqual(decoded.appName, "MonkeySSH")
+        XCTAssertEqual(decoded.displaySourceName, "MonkeySSH")
+        XCTAssertTrue(decoded.isActive(at: Date(timeIntervalSince1970: 1500)))
+
+        // "system" or empty string normalizes to explicit System theme override.
+        let systemJSON = Data(#"{"themeID":"system","updatedAt":1200}"#.utf8)
+        let systemOverride = try JSONDecoder().decode(AppThemeOverride.self, from: systemJSON)
+        XCTAssertNil(systemOverride.themeID)
+        XCTAssertTrue(systemOverride.useSystemTheme)
+        XCTAssertTrue(systemOverride.isActive())
+        XCTAssertEqual(systemOverride.displayThemeName { ColorThemes.theme(id: $0) }, "System")
+
+        // Expiration disables stale overrides.
+        let expiring = AppThemeOverride(
+            themeID: ColorThemes.dracula.id,
+            source: .companion,
+            updatedAt: 1000,
+            expiresAt: 1100
+        )
+        XCTAssertTrue(expiring.isActive(at: Date(timeIntervalSince1970: 1099)))
+        XCTAssertFalse(expiring.isActive(at: Date(timeIntervalSince1970: 1100)))
+
+        // Mode filtering applies only to matching Light/Dark styles.
+        let darkOnly = AppThemeOverride(themeID: ColorThemes.nord.id, mode: .dark, source: .shortcut, updatedAt: 100)
+        XCTAssertTrue(darkOnly.applies(to: .dark))
+        XCTAssertFalse(darkOnly.applies(to: .light))
+    }
+
+    @MainActor
+    func testKeyboardViewAppliesCompanionAndShortcutThemeOverridesWithProGating() throws {
+        let suite = "PerAppThemeOverrides.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = KeyboardPreferences(defaults: defaults)
+        prefs.theme = .adaptive
+        prefs.lightThemeID = ColorThemes.monkeyLight.id
+        prefs.darkThemeID = ColorThemes.monkeyDark.id
+        prefs.save(to: defaults, syncShared: false)
+
+        let sharedOverrides = InMemoryAppThemeOverrideStore()
+        let overrideStore = AppThemeOverrideStore(sharedStore: sharedOverrides, postsDarwinNotifications: false)
+        let themeStore = ThemeStore(defaults: defaults, sharedStore: InMemoryThemeSharedStore())
+
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasFullAccess = true
+        host.hasProAccess = true
+
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            themeStore: themeStore,
+            overrideStore: overrideStore,
+            loadPreferences: { KeyboardPreferences(defaults: defaults) }
+        )
+        keyboard.persistsPreferences = false
+        keyboard.overrideUserInterfaceStyle = .light
+        keyboard.host = host
+        keyboard.reloadPreferences()
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.monkeyLight.id)
+
+        // Companion app (MonkeySSH) publishes an inline custom palette not installed in ThemeStore.
+        let inlineCustom = ColorThemeData(
+            id: "iterm2-monkeyssh-custom",
+            name: "MonkeySSH Custom",
+            isDark: true,
+            isCustom: true,
+            foreground: ColorThemes.dracula.foreground,
+            background: ColorThemes.dracula.background,
+            cursor: ColorThemes.dracula.cursor,
+            selection: ColorThemes.dracula.selection,
+            black: ColorThemes.dracula.black,
+            red: ColorThemes.dracula.red,
+            green: ColorThemes.dracula.green,
+            yellow: ColorThemes.dracula.yellow,
+            blue: ColorThemes.dracula.blue,
+            magenta: ColorThemes.dracula.magenta,
+            cyan: ColorThemes.dracula.cyan,
+            white: ColorThemes.dracula.white,
+            brightBlack: ColorThemes.dracula.brightBlack,
+            brightRed: ColorThemes.dracula.brightRed,
+            brightGreen: ColorThemes.dracula.brightGreen,
+            brightYellow: ColorThemes.dracula.brightYellow,
+            brightBlue: ColorThemes.dracula.brightBlue,
+            brightMagenta: ColorThemes.dracula.brightMagenta,
+            brightCyan: ColorThemes.dracula.brightCyan,
+            brightWhite: ColorThemes.dracula.brightWhite
+        )
+        sharedOverrides.write(
+            AppThemeOverride(
+                themeID: inlineCustom.id,
+                customTheme: inlineCustom,
+                appName: "MonkeySSH",
+                source: .companion,
+                updatedAt: 2000
+            ),
+            source: .companion
+        )
+        keyboard.reloadPreferences()
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, inlineCustom.id)
+
+        // A newer Shortcuts override wins over an older companion override, and can force System + Classic.
+        sharedOverrides.write(
+            AppThemeOverride(
+                useSystemTheme: true,
+                style: .classic,
+                mode: .light,
+                appName: "Safari",
+                source: .shortcut,
+                updatedAt: 3000
+            ),
+            source: .shortcut
+        )
+        keyboard.reloadPreferences()
+        XCTAssertNil(keyboard.currentAppearance.colorTheme)
+        XCTAssertEqual(keyboard.currentAppearance.style, .classic)
+
+        // Dark mode falls back to the companion override because the Shortcuts override is Light-only.
+        keyboard.overrideUserInterfaceStyle = .dark
+        keyboard.applyTheme()
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, inlineCustom.id)
+        XCTAssertEqual(keyboard.currentAppearance.style, .adaptive)
+
+        // Clearing the companion override (e.g. when MonkeySSH leaves the foreground) falls back to the saved default.
+        sharedOverrides.clear(source: .companion)
+        keyboard.reloadPreferences()
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.monkeyDark.id)
+
+        // Without Pro access, color themes stay off while keycap style overrides remain active.
+        keyboard.overrideUserInterfaceStyle = .light
+        host.hasProAccess = false
+        keyboard.proAccessDidChange()
+        XCTAssertNil(keyboard.currentAppearance.colorTheme)
+        XCTAssertEqual(keyboard.currentAppearance.style, .classic)
+
+        // Re-enable Pro and verify the in-keyboard Themes tab shows and clears the active override.
+        host.hasProAccess = true
+        keyboard.proAccessDidChange()
+        keyboard.showSettings()
+        let settings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+
+        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+            var matches = [T]()
+            if let match = view as? T { matches.append(match) }
+            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
+            return matches
+        }
+
+        let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.tabs"
+        })
+        tabBar.selectedSegmentIndex = 3
+        tabBar.sendActions(for: .valueChanged)
+        settings.layoutIfNeeded()
+
+        let resetButton = try XCTUnwrap(findViews(of: UIButton.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.clearOverride"
+        })
+        resetButton.sendActions(for: .touchUpInside)
+        XCTAssertNil(overrideStore.shortcutOverride)
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.monkeyLight.id)
+        XCTAssertEqual(keyboard.currentAppearance.style, .adaptive)
+    }
+
+    @MainActor
+    func testKeyboardThemeIntentsCatalogSearchSetAndReset() throws {
+        let suite = "ThemeIntents.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertFalse(SetKeyboardThemeIntent.openAppWhenRun)
+        XCTAssertFalse(ResetKeyboardThemeIntent.openAppWhenRun)
+
+        let themeStore = ThemeStore(defaults: defaults, sharedStore: InMemoryThemeSharedStore())
+        let custom = ColorThemeData(
+            id: "iterm2-zenburn-custom",
+            name: "Zenburn Custom",
+            isDark: true,
+            isCustom: true,
+            foreground: ColorThemes.dracula.foreground,
+            background: ColorThemes.dracula.background,
+            cursor: ColorThemes.dracula.cursor,
+            selection: ColorThemes.dracula.selection,
+            black: ColorThemes.dracula.black,
+            red: ColorThemes.dracula.red,
+            green: ColorThemes.dracula.green,
+            yellow: ColorThemes.dracula.yellow,
+            blue: ColorThemes.dracula.blue,
+            magenta: ColorThemes.dracula.magenta,
+            cyan: ColorThemes.dracula.cyan,
+            white: ColorThemes.dracula.white,
+            brightBlack: ColorThemes.dracula.brightBlack,
+            brightRed: ColorThemes.dracula.brightRed,
+            brightGreen: ColorThemes.dracula.brightGreen,
+            brightYellow: ColorThemes.dracula.brightYellow,
+            brightBlue: ColorThemes.dracula.brightBlue,
+            brightMagenta: ColorThemes.dracula.brightMagenta,
+            brightCyan: ColorThemes.dracula.brightCyan,
+            brightWhite: ColorThemes.dracula.brightWhite
+        )
+        themeStore.saveCustomTheme(custom)
+
+        let catalog = KeyboardThemeOptionEntity.catalog(themeStore: themeStore)
+        XCTAssertEqual(catalog.first?.id, KeyboardThemeOptionEntity.systemID)
+        XCTAssertEqual(catalog[1].id, custom.id)
+        XCTAssertEqual(catalog.count, 1 + 1 + ColorThemes.all.count)
+
+        let resolved = KeyboardThemeOptionEntity.resolve(
+            identifiers: ["system", "monkeyssh-dark", custom.id, "missing"],
+            themeStore: themeStore
+        )
+        XCTAssertEqual(resolved.map(\.id), [KeyboardThemeOptionEntity.systemID, ColorThemes.monkeyDark.id, custom.id])
+
+        let matches = KeyboardThemeOptionEntity.search(matching: "github dark", themeStore: themeStore)
+        XCTAssertEqual(matches.map(\.id), [ColorThemes.githubDarkDefault.id])
+
+        let overrideStore = AppThemeOverrideStore(
+            sharedStore: InMemoryAppThemeOverrideStore(),
+            postsDarwinNotifications: false
+        )
+        overrideStore.setCompanionOverride(
+            AppThemeOverride(themeID: ColorThemes.monkeyDark.id, appName: "MonkeySSH", source: .companion, updatedAt: 100)
+        )
+
+        let written = KeyboardThemeIntentHandler.setTheme(
+            themeID: "dracula",
+            keycapStyle: .classic,
+            mode: .dark,
+            appName: "Slack",
+            overrideStore: overrideStore,
+            themeStore: themeStore
+        )
+        XCTAssertEqual(written.themeID, ColorThemes.dracula.id)
+        XCTAssertEqual(written.style, .classic)
+        XCTAssertEqual(written.mode, .dark)
+        XCTAssertEqual(written.appName, "Slack")
+        XCTAssertEqual(written.source, .shortcut)
+        XCTAssertEqual(overrideStore.shortcutOverride, written)
+
+        // Default reset clears only the Shortcuts override and preserves MonkeySSH's companion override.
+        KeyboardThemeIntentHandler.resetTheme(includeCompanionApp: false, overrideStore: overrideStore)
+        XCTAssertNil(overrideStore.shortcutOverride)
+        XCTAssertNotNil(overrideStore.companionOverride)
+
+        // Reset with includeCompanionApp clears both channels.
+        KeyboardThemeIntentHandler.resetTheme(includeCompanionApp: true, overrideStore: overrideStore)
+        XCTAssertNil(overrideStore.shortcutOverride)
+        XCTAssertNil(overrideStore.companionOverride)
+    }
+
+    @MainActor
+    func testAppThemeOverrideStoreSchedulesLocalRefreshOnExpiration() async throws {
+        let sharedOverrides = InMemoryAppThemeOverrideStore()
+        let overrideStore = AppThemeOverrideStore(sharedStore: sharedOverrides, postsDarwinNotifications: false)
+        defer { overrideStore.suspendExpirationTimer() }
+
+        let expiring = AppThemeOverride(
+            themeID: ColorThemes.dracula.id,
+            appName: "MonkeySSH",
+            source: .companion,
+            updatedAt: Date().timeIntervalSince1970,
+            expiresAt: Date().timeIntervalSince1970 + 0.15
+        )
+        sharedOverrides.write(expiring, source: .companion)
+
+        let notificationExpectation = expectation(description: "override expiration posts local refresh")
+        let token = NotificationCenter.default.addObserver(
+            forName: .appThemeOverrideDidChange,
+            object: nil,
+            queue: .main
+        ) { _ in
+            notificationExpectation.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        overrideStore.reload()
+        XCTAssertEqual(overrideStore.activeOverride(for: .light)?.themeID, ColorThemes.dracula.id)
+        let versionBeforeExpiry = overrideStore.version
+
+        await fulfillment(of: [notificationExpectation], timeout: 2.0)
+        XCTAssertGreaterThan(overrideStore.version, versionBeforeExpiry)
+        XCTAssertNil(overrideStore.activeOverride(for: .light))
+    }
+
+    @MainActor
+    func testKeyboardSettingsThemesBannerScopesToInterfaceStyleAndRefreshesWhenAppearanceUnchanged() throws {
+        let suite = "ScopedOverrideBanner.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = KeyboardPreferences(defaults: defaults)
+        prefs.theme = .classic
+        prefs.lightThemeID = ColorThemes.monkeyLight.id
+        prefs.darkThemeID = ColorThemes.monkeyDark.id
+        prefs.save(to: defaults, syncShared: false)
+
+        let sharedOverrides = InMemoryAppThemeOverrideStore()
+        let overrideStore = AppThemeOverrideStore(sharedStore: sharedOverrides, postsDarwinNotifications: false)
+        let themeStore = ThemeStore(defaults: defaults, sharedStore: InMemoryThemeSharedStore())
+
+        // Older companion override (.all) is active in Light mode even though a newer Dark-only Shortcut exists.
+        sharedOverrides.write(
+            AppThemeOverride(
+                themeID: ColorThemes.nordLight.id,
+                mode: .all,
+                appName: "MonkeySSH",
+                source: .companion,
+                updatedAt: 1000
+            ),
+            source: .companion
+        )
+        sharedOverrides.write(
+            AppThemeOverride(
+                themeID: ColorThemes.dracula.id,
+                mode: .dark,
+                appName: "Slack",
+                source: .shortcut,
+                updatedAt: 2000
+            ),
+            source: .shortcut
+        )
+
+        let host = MockKeyboardHost()
+        host.isPreview = false
+        host.hasFullAccess = true
+        host.hasProAccess = true
+
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            themeStore: themeStore,
+            overrideStore: overrideStore,
+            loadPreferences: { KeyboardPreferences(defaults: defaults) }
+        )
+        keyboard.persistsPreferences = false
+        keyboard.overrideUserInterfaceStyle = .light
+        keyboard.host = host
+        keyboard.reloadPreferences()
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.nordLight.id)
+
+        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+            var matches = [T]()
+            if let match = view as? T { matches.append(match) }
+            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
+            return matches
+        }
+
+        keyboard.showSettings()
+        let settings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+        let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.tabs"
+        })
+        tabBar.selectedSegmentIndex = 3
+        tabBar.sendActions(for: .valueChanged)
+        settings.layoutIfNeeded()
+
+        // Banner targets the applied Light-mode companion override ("MonkeySSH"), not the Dark-only Shortcut ("Slack").
+        let initialBanner = try XCTUnwrap(findViews(of: UIStackView.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.overrideBanner"
+        })
+        let initialText = findViews(of: UILabel.self, in: initialBanner).compactMap(\.text).joined(separator: " ")
+        XCTAssertTrue(initialText.contains("MonkeySSH"), "Expected MonkeySSH in banner, got: \(initialText)")
+        XCTAssertFalse(initialText.contains("Slack"), "Did not expect Dark-only Slack in Light banner: \(initialText)")
+
+        let resetButton = try XCTUnwrap(findViews(of: UIButton.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.clearOverride"
+        })
+        resetButton.sendActions(for: .touchUpInside)
+        XCTAssertNil(overrideStore.companionOverride)
+        XCTAssertNotNil(overrideStore.shortcutOverride, "Clearing Light companion override must keep Dark-only Shortcut")
+        XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.monkeyLight.id)
+        XCTAssertNil(findViews(of: UIStackView.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.overrideBanner"
+        })
+
+        // Adding a Shortcuts override that matches the saved default theme (unchanged KeyboardAppearance)
+        // must still refresh the open Themes panel banner, and updating only its appName must refresh it too.
+        sharedOverrides.write(
+            AppThemeOverride(
+                themeID: ColorThemes.monkeyLight.id,
+                mode: .light,
+                appName: "Notes",
+                source: .shortcut,
+                updatedAt: 3000
+            ),
+            source: .shortcut
+        )
+        keyboard.reloadPreferences()
+        let notesBanner = try XCTUnwrap(findViews(of: UIStackView.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.overrideBanner"
+        })
+        let notesText = findViews(of: UILabel.self, in: notesBanner).compactMap(\.text).joined(separator: " ")
+        XCTAssertTrue(notesText.contains("Notes"), "Expected Notes banner on unchanged appearance, got: \(notesText)")
+
+        sharedOverrides.write(
+            AppThemeOverride(
+                themeID: ColorThemes.monkeyLight.id,
+                mode: .light,
+                appName: "Mail",
+                source: .shortcut,
+                updatedAt: 4000
+            ),
+            source: .shortcut
+        )
+        keyboard.reloadPreferences()
+        let mailBanner = try XCTUnwrap(findViews(of: UIStackView.self, in: settings).first {
+            $0.accessibilityIdentifier == "settings.themes.overrideBanner"
+        })
+        let mailText = findViews(of: UILabel.self, in: mailBanner).compactMap(\.text).joined(separator: " ")
+        XCTAssertTrue(mailText.contains("Mail"), "Expected Mail banner after label-only change, got: \(mailText)")
+    }
+
+    private func sampleItermPlist(
+        colorSpace: String? = nil,
+        foreground: (Double, Double, Double) = (1, 1, 1),
+        background: (Double, Double, Double) = (0, 0, 0)
+    ) -> String {
+        let colorSpaceEntry = colorSpace.map { "<key>Color Space</key><string>\($0)</string>" } ?? ""
+        func colorDict(_ r: Double, _ g: Double, _ b: Double) -> String {
+            """
+            <dict>
+              <key>Alpha Component</key><real>1</real>
+              \(colorSpaceEntry)
+              <key>Red Component</key><real>\(r)</real>
+              <key>Green Component</key><real>\(g)</real>
+              <key>Blue Component</key><real>\(b)</real>
+            </dict>
+            """
+        }
+        var ansi = ""
+        for index in 0..<16 {
+            let component = Double(index) / 15.0
+            ansi += "<key>Ansi \(index) Color</key>\(colorDict(component, component, component))"
+        }
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0">
+        <dict>
+          <key>Foreground Color</key>\(colorDict(foreground.0, foreground.1, foreground.2))
+          <key>Background Color</key>\(colorDict(background.0, background.1, background.2))
+          <key>Cursor Color</key>\(colorDict(0.5, 0.5, 0.5))
+          <key>Selection Color</key>\(colorDict(0.25, 0.25, 0.25))
+          \(ansi)
+        </dict>
+        </plist>
+        """
+    }
+}
+
+final class FieldLayoutTests: XCTestCase {
+    private func layout(_ field: FieldLayout, layer: Layer? = nil, width: CGFloat = 390, globe: Bool = true,
+                        tools: ToolPlacement = .toolbar,
+                        oneHanded: KeyboardPreferences.OneHanded = .off) -> KeyboardLayout {
+        KeyboardLayout(size: CGSize(width: width, height: 255), layer: layer ?? field.initialLayer, showsGlobe: globe,
+                       tools: tools, oneHanded: oneHanded, field: field, decimalSeparator: ".")
+    }
+
+    @MainActor
+    private func makeKeyboard(_ host: MockKeyboardHost, width: CGFloat = 390,
+                              contacts: [EmailSuggester.Contact] = []) -> KeyboardView {
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: width, height: 271))
+        keyboard.persistsPreferences = false
+        keyboard.emailContacts = { contacts }
+        keyboard.applyTheme(.classic)
+        keyboard.host = host
+        keyboard.showsGlobe = true
+        keyboard.sync()
+        keyboard.layoutIfNeeded()
+        return keyboard
+    }
+
+    @MainActor
+    private func button(_ key: Key, in keyboard: KeyboardView) throws -> KeyButton {
+        try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == key }, "Missing \(key)")
+    }
+
+    @MainActor
+    private func press(_ key: Key, in keyboard: KeyboardView) throws {
+        try button(key, in: keyboard).onPress?(key, nil)
+        keyboard.layoutIfNeeded()
+    }
+
+    @MainActor
+    private func titles(in keyboard: KeyboardView) throws -> [String] {
+        let bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+        return bar.visibleButtons.compactMap { $0.title(for: .normal) }
+    }
+
+    func testFieldTraitsChooseTheLayout() {
+        let types: [(UIKeyboardType, FieldLayout)] = [
+            (.default, .standard), (.asciiCapable, .standard), (.emailAddress, .email), (.URL, .url),
+            (.webSearch, .webSearch), (.twitter, .social), (.numbersAndPunctuation, .numbersAndPunctuation),
+            (.numberPad, .numberPad), (.asciiCapableNumberPad, .numberPad), (.decimalPad, .decimalPad)
+        ]
+        for (type, field) in types { XCTAssertEqual(FieldLayout(keyboardType: type), field) }
+        XCTAssertEqual(FieldLayout(keyboardType: .default, contentType: .emailAddress), .email)
+        XCTAssertEqual(FieldLayout(keyboardType: .default, contentType: .URL), .url)
+        XCTAssertEqual(FieldLayout(keyboardType: .numberPad, contentType: .emailAddress), .numberPad)
+    }
+
+    func testBottomRowSwapsKeepEveryOtherKeyInPlace() throws {
+        for width in [320.0, 390, 801] {
+            for tools in ToolPlacement.allCases {
+                let standard = layout(.standard, width: width, tools: tools).placements()
+                for field in [FieldLayout.email, .url, .webSearch] {
+                    let adapted = layout(field, width: width, tools: tools).placements()
+                    XCTAssertEqual(adapted.map(\.frame), standard.map(\.frame))
+                    let period = try XCTUnwrap(adapted.first { $0.key == .text(".") })
+                    let picker = try XCTUnwrap(period.hold?.picker)
+                    // Releasing without sliding picks the next-to-last item in the last row.
+                    XCTAssertEqual(picker[1][picker[1].count - 2], ".com")
+                    let leading = adapted.first { $0.key == field.leadingKey?.key }
+                    XCTAssertEqual(leading?.hold?.symbol, field == .webSearch ? nil : ",")
+                    XCTAssertEqual(adapted.contains { $0.key == .text(",") }, field == .webSearch)
+                }
+                let symbols = layout(.email, layer: .symbols, width: width, tools: tools).placements()
+                XCTAssertTrue(symbols.contains { $0.key == .text(",") })
+            }
+        }
+    }
+
+    func testSocialFieldAddsMentionOnlyWhereSpaceStaysUsable() {
+        for width in [320.0, 390, 801] {
+            for tools in ToolPlacement.allCases {
+                for globe in [false, true] {
+                    let board = layout(.social, width: width, globe: globe, tools: tools)
+                    let keys = board.placements()
+                    XCTAssertTrue(keys.contains { $0.key == .text(",") })
+                    for space in keys where space.key == .space {
+                        XCTAssertGreaterThanOrEqual(space.frame.width, board.columnPitch * 1.49)
+                    }
+                    if tools == .toolbar {
+                        XCTAssertEqual(keys.first { $0.key == .text("@") }?.hold?.symbol, "#")
+                    }
+                }
+            }
+        }
+    }
+
+    func testDigitPadFillsTheKeyAreaWithoutOverlap() throws {
+        for field in [FieldLayout.numberPad, .decimalPad] {
+            for width in [320.0, 390, 801] {
+                for tools in ToolPlacement.allCases {
+                    for globe in [false, true] {
+                        for hand in [KeyboardPreferences.OneHanded.off, .left, .right] {
+                            let board = layout(field, width: width, globe: globe, tools: tools, oneHanded: hand)
+                            let grid = board.placements().filter { $0.frame.minY >= 16 }
+                            for (i, a) in grid.enumerated() {
+                                for b in grid[(i + 1)...] {
+                                    XCTAssertFalse(a.frame.insetBy(dx: 0.1, dy: 0.1).intersects(b.frame.insetBy(dx: 0.1, dy: 0.1)))
+                                }
+                            }
+                            let bounds = grid.map(\.frame).reduce(CGRect.null) { $0.union($1) }
+                            XCTAssertLessThanOrEqual(bounds.width, width > 640 ? 336 : width)
+                            let area = grid.map { $0.frame.width * $0.frame.height }.reduce(0, +)
+                            XCTAssertEqual(area, bounds.width * bounds.height, accuracy: 1)
+                            for digit in "0123456789" { XCTAssertTrue(grid.contains { $0.key == .text(String(digit)) }) }
+                            XCTAssertEqual(grid.contains { $0.key == .text(".") }, field == .decimalPad)
+                            XCTAssertEqual(grid.contains { $0.key == .globe }, globe)
+                            XCTAssertTrue(board.placements().contains { $0.key == .paste })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testDigitPadHasNoDeadSpaceAndSwitchesToLettersAndBack() throws {
+        let host = MockKeyboardHost()
+        host.allowsCorrection = false
+        host.keyboardType = .numberPad
+        for width in [390.0, 801] {
+            let keyboard = makeKeyboard(host, width: width)
+            for x in stride(from: 1.0, to: width, by: 11) {
+                for y in stride(from: 42.0, to: 270, by: 9) {
+                    let hit = keyboard.hitTest(CGPoint(x: x, y: y), with: nil)
+                    // The unfolded Duo keeps the pad under the right thumb and ignores the rest.
+                    if width > 640, x < width - 5 - 285 - 16 {
+                        XCTAssertTrue(hit === keyboard, "\(x), \(y)")
+                    } else {
+                        XCTAssertTrue(hit is KeyButton, "\(x), \(y)")
+                    }
+                }
+            }
+            for key in keyboard.subviews.compactMap({ $0 as? KeyButton }) where key.frame.minY >= 16 {
+                XCTAssertTrue(keyboard.hitTest(key.center, with: nil) === key)
+            }
+            host.beforeCursor = ""
+            try press(.text("4"), in: keyboard)
+            try press(.letters, in: keyboard)
+            try press(.text("q"), in: keyboard)
+            try press(.space, in: keyboard)
+            try press(.symbols, in: keyboard)
+            try press(.text("2"), in: keyboard)
+            XCTAssertEqual(host.beforeCursor, "4q 2")
+        }
+    }
+
+    @MainActor
+    func testNumberFieldLettersNameThePadTheyReturnTo() throws {
+        let host = MockKeyboardHost()
+        host.keyboardType = .numberPad
+        let keyboard = makeKeyboard(host)
+        try press(.letters, in: keyboard)
+        XCTAssertEqual(try button(.symbols, in: keyboard).accessibilityLabel, "123")
+        host.keyboardType = .default
+        keyboard.sync()
+        keyboard.layoutIfNeeded()
+        XCTAssertEqual(try button(.symbols, in: keyboard).accessibilityLabel, "?123")
+    }
+
+    @MainActor
+    func testCommaHintSitsLowSoItDoesNotReadAsAnApostrophe() throws {
+        let host = MockKeyboardHost()
+        host.keyboardType = .emailAddress
+        for width in [320.0, 390, 801] {
+            let keyboard = makeKeyboard(host, width: width)
+            func hint(_ key: Key, _ text: String) throws -> CGRect {
+                let button = try button(key, in: keyboard)
+                button.layoutIfNeeded()
+                let label = try XCTUnwrap(findLabels(in: button).first { $0.text == text })
+                XCTAssertTrue(button.bounds.contains(label.convert(label.bounds, to: button)), "\(width)")
+                return label.convert(label.bounds, to: button)
+            }
+            let comma = try hint(.text("@"), ",")
+            let apostrophe = try hint(.text("c"), "'")
+            XCTAssertGreaterThan(comma.midY, try button(.text("@"), in: keyboard).bounds.midY)
+            XCTAssertLessThan(apostrophe.midY, try button(.text("c"), in: keyboard).bounds.midY)
+        }
+    }
+
+    @MainActor
+    private func findLabels(in view: UIView) -> [UILabel] {
+        view.subviews.flatMap { ($0 as? UILabel).map { [$0] } ?? findLabels(in: $0) }
+    }
+
+    @MainActor
+    func testLayoutFollowsTheFieldAndRestartsInANewDocument() throws {
+        let host = MockKeyboardHost()
+        host.documentIdentifier = UUID()
+        host.keyboardType = .numbersAndPunctuation
+        host.allowsCorrection = false
+        let keyboard = makeKeyboard(host)
+        XCTAssertNoThrow(try button(.text("&"), in: keyboard))
+        try press(.text("4"), in: keyboard)
+        try press(.space, in: keyboard)
+        XCTAssertNoThrow(try button(.text("&"), in: keyboard), "Space stays on the symbols page here")
+        try press(.letters, in: keyboard)
+        host.documentIdentifier = UUID()
+        keyboard.sync()
+        keyboard.layoutIfNeeded()
+        XCTAssertNoThrow(try button(.text("&"), in: keyboard))
+        host.keyboardType = .default
+        keyboard.sync()
+        keyboard.layoutIfNeeded()
+        XCTAssertNoThrow(try button(.text("q"), in: keyboard))
+        XCTAssertNoThrow(try button(.text(","), in: keyboard))
+    }
+
+    @MainActor
+    func testAddressFieldsSkipCapitalsAndSpacesBetweenSwipes() throws {
+        let host = MockKeyboardHost()
+        host.keyboardType = .emailAddress
+        host.allowsCorrection = false
+        let keyboard = makeKeyboard(host)
+        try press(.text("n"), in: keyboard)
+        try press(.text("@"), in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "n@")
+        let spaced = SwipeInsertion(words: ["smith"], before: "nora", after: "", shift: .off, selected: false)
+        let joined = SwipeInsertion(words: ["smith"], before: "nora", after: "", shift: .off, selected: false, joinsWords: true)
+        XCTAssertEqual(spaced?.text, " smith")
+        XCTAssertEqual(joined?.text, "smith")
+    }
+
+    func testEmailSuggesterMatchesNamesAndAddresses() {
+        let suggester = EmailSuggester(contacts: [
+            .init(name: "Nóra Smith", email: "nsmith@acme.example"),
+            .init(name: "Nora Jones", email: "nora.jones@acme.example"),
+            .init(name: "Lee Nolan", email: "lee@home.example"),
+            .init(name: "Duplicate", email: "LEE@home.example"),
+            .init(name: "Broken", email: "not an address")
+        ])
+        func addresses(_ text: String) -> [String] { suggester.suggestions(for: text).map(\.address) }
+        XCTAssertEqual(addresses("nora"), ["nora.jones@acme.example", "nsmith@acme.example"])
+        XCTAssertEqual(addresses("Nora Sm"), ["nsmith@acme.example"])
+        XCTAssertEqual(addresses("jon"), ["nora.jones@acme.example"])
+        XCTAssertEqual(addresses("LEE"), ["lee@home.example"])
+        XCTAssertEqual(addresses("lee@home.example"), [])
+        XCTAssertEqual(addresses(""), [])
+        XCTAssertEqual(addresses("not"), [])
+        // Shared contact domains come before the common ones.
+        XCTAssertEqual(addresses("zed@").first, "zed@acme.example")
+        XCTAssertEqual(addresses("Zed@g"), ["Zed@gmail.com"])
+        XCTAssertEqual(addresses("zed@gmail.com"), [])
+        XCTAssertEqual(EmailSuggester.typed(before: "a@b.co, Nora S"), "Nora S")
+        XCTAssertEqual(EmailSuggester.typed(before: "a@b.co; "), "")
+    }
+
+    @MainActor
+    func testStartEditingReadsSuggestionsForTheNewFieldOnly() throws {
+        let host = MockKeyboardHost()
+        host.beforeCursor = "Hello"
+        let keyboard = makeKeyboard(host)
+        host.afterCursorReads = 0
+        keyboard.startEditing()
+        XCTAssertEqual(host.afterCursorReads, 1)
+
+        host.keyboardType = .emailAddress
+        host.allowsCorrection = false
+        host.beforeCursor = "hello@g"
+        host.afterCursorReads = 0
+        keyboard.startEditing()
+        XCTAssertEqual(host.afterCursorReads, 1)
+        XCTAssertEqual(try titles(in: keyboard), ["@gmail.com"])
+
+        // The previous email field must not trigger suggestions in a sensitive field.
+        host.keyboardType = .default
+        host.isSensitiveField = true
+        host.afterCursorReads = 0
+        keyboard.startEditing()
+        XCTAssertEqual(host.afterCursorReads, 0)
+        XCTAssertTrue(try titles(in: keyboard).isEmpty)
+
+        host.isSensitiveField = false
+        host.keyboardType = .emailAddress
+        keyboard.startEditing()
+        XCTAssertEqual(try titles(in: keyboard), ["@gmail.com"])
+        host.afterCursor = "mail.com"
+        keyboard.reloadPreferences()
+        XCTAssertTrue(try titles(in: keyboard).isEmpty)
+        host.afterCursor = ""
+        keyboard.reloadPreferences()
+        XCTAssertEqual(try titles(in: keyboard), ["@gmail.com"])
+        keyboard.host = nil
+        keyboard.startEditing()
+        XCTAssertTrue(try titles(in: keyboard).isEmpty)
+    }
+
+    @MainActor
+    func testContactSuggestionReplacesOnlyTheCurrentRecipient() async throws {
+        let host = MockKeyboardHost()
+        host.keyboardType = .emailAddress
+        host.allowsCorrection = false
+        host.beforeCursor = "a@b.co, nor"
+        let contacts = [EmailSuggester.Contact(name: "Nora Smith", email: "nora@acme.example")]
+        let keyboard = makeKeyboard(host, contacts: contacts)
+        await keyboard.emailContactsTask?.value
+        XCTAssertEqual(try titles(in: keyboard), ["nora@acme.example"])
+        let bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+        bar.visibleButtons.first?.sendActions(for: .touchUpInside)
+        XCTAssertEqual(host.beforeCursor, "a@b.co, nora@acme.example")
+        XCTAssertEqual(try titles(in: keyboard), [])
+
+        // Leaving the field drops the bar along with the addresses.
+        host.beforeCursor = "nor"
+        keyboard.sync()
+        XCTAssertEqual(try titles(in: keyboard), ["nora@acme.example"])
+        host.keyboardType = .URL
+        keyboard.sync()
+        XCTAssertEqual(try titles(in: keyboard), [])
+    }
+
+    func testEmailSuggesterKeepsAccentsInDomains() {
+        let suggester = EmailSuggester(contacts: [
+            .init(name: "A", email: "a@müller.example"), .init(name: "B", email: "b@Müller.example"),
+            .init(name: "C", email: "a@muller.example")
+        ])
+        func addresses(_ text: String) -> [String] { suggester.suggestions(for: text).map(\.address) }
+        XCTAssertEqual(addresses("new@mü"), ["new@müller.example"])
+        XCTAssertEqual(addresses("new@mu"), ["new@müller.example"])
+        XCTAssertEqual(addresses("a@mu"), ["a@müller.example", "a@muller.example"])
+        XCTAssertEqual(addresses("a@muller.example"), ["a@müller.example"])
+    }
+
+    @MainActor
+    func testEmailSuggestionIgnoresATapAfterItsContextChanges() async throws {
+        let changes: [(MockKeyboardHost) -> Void] = [
+            { $0.documentIdentifier = UUID() }, { $0.beforeCursor = "Hi nor" }, { $0.afterCursor = " later" },
+            { $0.keyboardType = .default }, { $0.isSensitiveField = true }
+        ]
+        for (index, change) in changes.enumerated() {
+            let host = MockKeyboardHost()
+            host.documentIdentifier = UUID()
+            host.keyboardType = .emailAddress
+            host.allowsCorrection = false
+            host.beforeCursor = "nor"
+            let keyboard = makeKeyboard(host, contacts: [.init(name: "Nora", email: "nora@acme.example")])
+            await keyboard.emailContactsTask?.value
+            let bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+            let suggestion = try XCTUnwrap(bar.visibleButtons.first)
+            change(host)
+            let before = host.beforeCursor
+            suggestion.sendActions(for: .touchUpInside)
+            XCTAssertEqual(host.beforeCursor, before, "Change \(index)")
+        }
+    }
+
+    @MainActor
+    func testBrieflyMissingDocumentKeepsTheChosenLayer() throws {
+        let host = MockKeyboardHost()
+        let document = UUID()
+        host.documentIdentifier = document
+        host.keyboardType = .numberPad
+        let keyboard = makeKeyboard(host)
+        try press(.letters, in: keyboard)
+        for id in [nil, document] {
+            host.documentIdentifier = id
+            keyboard.sync()
+            keyboard.layoutIfNeeded()
+            XCTAssertNoThrow(try button(.text("q"), in: keyboard))
+        }
+        host.documentIdentifier = nil
+        keyboard.sync()
+        host.documentIdentifier = UUID()
+        keyboard.sync()
+        keyboard.layoutIfNeeded()
+        XCTAssertNoThrow(try button(.letters, in: keyboard), "A new number field starts on the pad")
+    }
+
+    @MainActor
+    func testContactsReloadInTheNextEmailField() async throws {
+        let host = MockKeyboardHost()
+        host.documentIdentifier = UUID()
+        host.keyboardType = .emailAddress
+        host.allowsCorrection = false
+        host.beforeCursor = "nor"
+        let keyboard = makeKeyboard(host, contacts: [.init(name: "Nora", email: "nora@old.example")])
+        await keyboard.emailContactsTask?.value
+        XCTAssertEqual(try titles(in: keyboard), ["nora@old.example"])
+        keyboard.emailContacts = { [.init(name: "Nora", email: "nora@new.example")] }
+        host.documentIdentifier = UUID()
+        keyboard.sync()
+        await keyboard.emailContactsTask?.value
+        XCTAssertEqual(try titles(in: keyboard), ["nora@new.example"])
+    }
+
+    @MainActor
+    func testContactsNeedFullAccessInTheInstalledKeyboard() async throws {
+        let host = MockKeyboardHost()
+        host.keyboardType = .emailAddress
+        host.allowsCorrection = false
+        host.isPreview = false
+        host.hasFullAccess = false
+        host.beforeCursor = "nor"
+        let keyboard = makeKeyboard(host, contacts: [.init(name: "Nora", email: "nora@acme.example")])
+        XCTAssertNil(keyboard.emailContactsTask)
+        XCTAssertEqual(try titles(in: keyboard), [])
+    }
+
+    func testKeyBackgroundsPreferenceDefaultsPersistsOverridesAndDecodesLegacyJSON() throws {
+        let suite = "KeyBackgroundsPrefs.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = KeyboardPreferences(defaults: defaults)
+        XCTAssertTrue(prefs.keyBackgrounds)
+
+        prefs.keyBackgrounds = false
+        prefs.save(to: defaults)
+        XCTAssertFalse(KeyboardPreferences(defaults: defaults).keyBackgrounds)
+
+        let overriddenOn = KeyboardPreferences.load(defaults: defaults, arguments: ["keyBackgrounds": "YES"])
+        XCTAssertTrue(overriddenOn.keyBackgrounds)
+
+        prefs.keyBackgrounds = true
+        prefs.save(to: defaults)
+        let overriddenOff = KeyboardPreferences.load(defaults: defaults, arguments: ["keyBackgrounds": "NO"])
+        XCTAssertFalse(overriddenOff.keyBackgrounds)
+
+        let legacyJSON = Data("{\"height\":\"Standard\",\"tools\":\"Toolbar\",\"theme\":\"Adaptive\"}".utf8)
+        let decoded = try JSONDecoder().decode(KeyboardPreferences.self, from: legacyJSON)
+        XCTAssertTrue(decoded.keyBackgrounds)
+    }
+
+    @MainActor
+    func testBorderlessKeysHideCapBackgroundsAndPreserveActionAndSpaceIndicators() throws {
+        for style in KeyboardPreferences.Theme.allCases {
+            let borderless = KeyboardAppearance(style: style, colorTheme: nil, showsKeyBackgrounds: false)
+
+            let letter = KeyButton(key: .text("a"), inToolbar: false, appearance: borderless)
+            letter.frame = CGRect(x: 0, y: 0, width: 40, height: 48)
+            letter.configure(shift: .off, layer: .letters, returnType: .default, showHints: true)
+            letter.showsPressPopup = false
+            letter.layoutIfNeeded()
+            XCTAssertNil(letter.capEffectView)
+            XCTAssertEqual(letter.capBackgroundColor, .clear)
+
+            // Pressing a borderless key without popup shows a subtle highlight, then clears on release.
+            letter.isHighlighted = true
+            XCTAssertNotNil(letter.capBackgroundColor)
+            XCTAssertNotEqual(letter.capBackgroundColor, .clear)
+            letter.isHighlighted = false
+            XCTAssertEqual(letter.capBackgroundColor, .clear)
+
+            let shift = KeyButton(key: .shift, inToolbar: false, appearance: borderless)
+            shift.frame = CGRect(x: 0, y: 0, width: 52, height: 48)
+            shift.configure(shift: .once, layer: .letters, returnType: .default, showHints: false)
+            shift.layoutIfNeeded()
+            XCTAssertNil(shift.capEffectView)
+            XCTAssertEqual(shift.capBackgroundColor, .clear)
+
+            let plainReturn = KeyButton(key: .enter, inToolbar: false, appearance: borderless)
+            plainReturn.frame = CGRect(x: 0, y: 0, width: 64, height: 48)
+            plainReturn.configure(shift: .off, layer: .letters, returnType: .default, showHints: false)
+            plainReturn.layoutIfNeeded()
+            XCTAssertNil(plainReturn.capEffectView)
+            XCTAssertEqual(plainReturn.capBackgroundColor, .clear)
+
+            let sendAction = KeyButton(key: .enter, inToolbar: false, appearance: borderless)
+            sendAction.frame = CGRect(x: 0, y: 0, width: 64, height: 48)
+            sendAction.configure(shift: .off, layer: .letters, returnType: .send, showHints: false)
+            sendAction.layoutIfNeeded()
+            if borderless.usesAdaptiveMaterial {
+                XCTAssertNotNil(sendAction.capEffectView)
+            } else {
+                XCTAssertEqual(sendAction.capBackgroundColor, .systemBlue)
+            }
+
+            let space = KeyButton(key: .space, inToolbar: false, appearance: borderless)
+            space.frame = CGRect(x: 0, y: 0, width: 160, height: 48)
+            space.configure(shift: .off, layer: .letters, returnType: .default, showHints: false)
+            space.layoutIfNeeded()
+            XCTAssertNil(space.capEffectView)
+            XCTAssertNotNil(space.capBackgroundColor)
+            XCTAssertNotEqual(space.capBackgroundColor, .clear)
+
+            // Re-enabling key backgrounds restores normal cap styling.
+            let bordered = KeyboardAppearance(style: style, colorTheme: nil, showsKeyBackgrounds: true)
+            letter.applyAppearance(bordered)
+            letter.layoutIfNeeded()
+            if bordered.usesAdaptiveMaterial {
+                XCTAssertNotNil(letter.capEffectView)
+            } else {
+                XCTAssertNotEqual(letter.capBackgroundColor, .clear)
+            }
+        }
+    }
+
+    @MainActor
+    func testBorderlessThemedKeysUseTrayLegibleInkAndSyncFromSettings() throws {
+        // Dark theme over a light system backdrop still keeps high contrast when borderless.
+        let mismatched = KeyboardAppearance(
+            style: .classic,
+            colorTheme: ColorThemes.dracula,
+            showsKeyBackgrounds: false,
+            systemBackdropIsDark: false
+        )
+        let palette = try XCTUnwrap(mismatched.palette)
+        XCTAssertGreaterThanOrEqual(
+            palette.suggestionTextRGB.contrastRatio(with: KeyboardPalette.lightSystemBackdropRGB),
+            4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            palette.panelSecondaryTextRGB.contrastRatio(with: KeyboardPalette.lightSystemBackdropRGB),
+            4.5
+        )
+
+        let themedLetter = KeyButton(key: .text("q"), inToolbar: false, appearance: mismatched)
+        themedLetter.configure(shift: .off, layer: .letters, returnType: .default, showHints: true)
+        themedLetter.showsPressPopup = false
+        XCTAssertEqual(themedLetter.capBackgroundColor, .clear)
+
+        // Borderless pressed ink keeps >= 4.5:1 contrast over the highlight composited onto the tray
+        // across all built-in themes (including GitHub Light Default on the light system backdrop).
+        func labelWithText(_ expected: String, in view: UIView) -> UILabel? {
+            for subview in view.subviews {
+                if let label = subview as? UILabel, label.text == expected { return label }
+                if let found = labelWithText(expected, in: subview) { return found }
+            }
+            return nil
+        }
+
+        for theme in ColorThemes.all {
+            for backdropIsDark in [nil, false, true] as [Bool?] {
+                let candidate = KeyboardPalette(theme: theme, systemBackdropIsDark: backdropIsDark)
+                let tray: RGBColor
+                if let backdropIsDark {
+                    tray = backdropIsDark ? KeyboardPalette.darkSystemBackdropRGB : KeyboardPalette.lightSystemBackdropRGB
+                } else {
+                    tray = candidate.canvasRGB
+                }
+                let pressedSurface = candidate.toolbarHighlightRGB.composited(over: tray)
+                XCTAssertGreaterThanOrEqual(
+                    candidate.borderlessPressedKeyTextRGB.composited(over: pressedSurface).contrastRatio(with: pressedSurface),
+                    4.5,
+                    "\(theme.id) (backdropIsDark=\(String(describing: backdropIsDark))) pressed key ink contrast"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    candidate.borderlessPressedHintTextRGB.composited(over: pressedSurface).contrastRatio(with: pressedSurface),
+                    4.5,
+                    "\(theme.id) (backdropIsDark=\(String(describing: backdropIsDark))) pressed hint ink contrast"
+                )
+            }
+        }
+
+        let githubLightBorderless = KeyboardAppearance(
+            style: .classic,
+            colorTheme: ColorThemes.githubLightDefault,
+            showsKeyBackgrounds: false,
+            systemBackdropIsDark: false
+        )
+        let githubPalette = try XCTUnwrap(githubLightBorderless.palette)
+        let githubLetter = KeyButton(key: .text("q"), inToolbar: false, appearance: githubLightBorderless)
+        githubLetter.configure(shift: .off, layer: .letters, returnType: .default, showHints: true)
+        githubLetter.showsPressPopup = false
+        let qTitle = try XCTUnwrap(labelWithText("q", in: githubLetter))
+        let qHintText = try XCTUnwrap(Key.text("q").alternate)
+        let qHint = try XCTUnwrap(labelWithText(qHintText, in: githubLetter))
+        XCTAssertEqual(qTitle.textColor, githubPalette.suggestionText)
+        XCTAssertEqual(qHint.textColor, githubPalette.panelSecondaryText)
+
+        githubLetter.isHighlighted = true
+        XCTAssertEqual(githubLetter.capBackgroundColor, githubPalette.toolbarHighlight)
+        XCTAssertEqual(qTitle.textColor, githubPalette.borderlessPressedKeyText)
+        XCTAssertEqual(qHint.textColor, githubPalette.borderlessPressedHintText)
+
+        githubLetter.isHighlighted = false
+        XCTAssertEqual(githubLetter.capBackgroundColor, .clear)
+        XCTAssertEqual(qTitle.textColor, githubPalette.suggestionText)
+        XCTAssertEqual(qHint.textColor, githubPalette.panelSecondaryText)
+
+        let themedSpace = KeyButton(key: .space, inToolbar: false, appearance: mismatched)
+        themedSpace.configure(shift: .off, layer: .letters, returnType: .default, showHints: false)
+        XCTAssertEqual(themedSpace.capBackgroundColor, palette.borderlessSpaceCap)
+
+        // Toggling Key backgrounds inside KeyboardSettings immediately updates KeyboardView.
+        let host = MockKeyboardHost()
+        let keyboard = KeyboardView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 255),
+            userDictionary: .shared,
+            loadPreferences: { KeyboardPreferences(defaults: UserDefaults(suiteName: UUID().uuidString)!) }
+        )
+        keyboard.persistsPreferences = false
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        XCTAssertTrue(keyboard.currentAppearance.showsKeyBackgrounds)
+
+        keyboard.showSettings()
+        let settings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
+        func findSwitch(named label: String, in view: UIView) -> UISwitch? {
+            if let control = view as? UISwitch, control.accessibilityLabel == label { return control }
+            for subview in view.subviews {
+                if let match = findSwitch(named: label, in: subview) { return match }
+            }
+            return nil
+        }
+        let toggle = try XCTUnwrap(findSwitch(named: "Key backgrounds", in: settings))
+        XCTAssertTrue(toggle.isOn)
+
+        toggle.isOn = false
+        toggle.sendActions(for: .valueChanged)
+        XCTAssertFalse(keyboard.preferences.keyBackgrounds)
+        XCTAssertFalse(keyboard.currentAppearance.showsKeyBackgrounds)
+        let letterKey = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .text("a") })
+        XCTAssertNil(letterKey.capEffectView)
+        XCTAssertEqual(letterKey.capBackgroundColor, .clear)
+    }
+}
+
+@MainActor
+final class MisspellingTests: XCTestCase {
+    private func makeEngine(words: [String] = []) throws -> Completions {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "Misspellings." + UUID().uuidString))
+        let dictionary = UserDictionary(defaults: defaults, syncShared: false)
+        for word in words { dictionary.add(word) }
+        return Completions(userDictionary: dictionary)
+    }
+
+    private func correction(_ text: String, _ engine: Completions) throws -> String? {
+        engine.correction(for: try XCTUnwrap(WordContext(before: text, after: "", selected: false, shift: .off)))
+    }
+
+    private func type(_ text: String, in keyboard: KeyboardView) throws {
+        for ch in text {
+            let key: Key = ch == " " ? .space : .text(String(ch))
+            try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == key }).onPress?(key, nil)
+        }
+    }
+
+    private func swipe(_ word: String, in keyboard: KeyboardView) throws {
+        let buttons = keyboard.subviews.compactMap { $0 as? KeyButton }
+        var points = [CGPoint]()
+        for letter in word {
+            let frame = try XCTUnwrap(buttons.first { $0.key == .text(String(letter)) }?.frame)
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            if let last = points.last {
+                points += [0.25, 0.5, 0.75].map {
+                    CGPoint(x: last.x + (point.x - last.x) * $0, y: last.y + (point.y - last.y) * $0)
+                }
+            }
+            points.append(point)
+        }
+        XCTAssertTrue(keyboard.commitSwipe(points), "Swiping \(word)")
+    }
+
+    private func makeKeyboard(_ host: MockKeyboardHost) throws -> KeyboardView {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "Misspellings." + UUID().uuidString))
+        let preferences = KeyboardPreferences(defaults: defaults)
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266),
+                                    userDictionary: UserDictionary(defaults: defaults, syncShared: false),
+                                    loadPreferences: { preferences })
+        keyboard.host = host
+        keyboard.layoutIfNeeded()
+        keyboard.startEditing()
+        return keyboard
+    }
+
+    func testWordsSpelledByEarAreCorrected() throws {
+        let engine = try makeEngine()
+        for (text, expected) in [
+            ("We live seperately", "separately"), ("Keep them seperate", "separate"), ("I will definately", "definitely"),
+            ("It was definetly", "definitely"), ("That is rediculous", "ridiculous"), ("I am sorry for the inconvienence", "inconvenience"),
+            ("We need more goverment", "government"), ("How embarassing", "embarrassing"), ("On that occassion", "occasion"),
+            ("It is neccessary", "necessary"), ("Ask the restaraunt", "restaurant"), ("Good grammer", "grammar"),
+            ("I was suprised", "surprised"), ("This is wierd", "weird"), ("I didn't recieve", "receive"),
+            ("You are wellcome", "welcome"), ("What a beautifull", "beautiful"), ("See you tommorow", "tomorrow"),
+            ("I am defintly", "definitely"), ("It was a great preformmance", "performance"),
+            ("There is noone", "no one"), ("I like that alot", "a lot"), ("Meet me on wensday", "Wednesday")
+        ] {
+            XCTAssertEqual(try correction(text, engine), expected, text)
+        }
+        XCTAssertEqual(try correction("Definately", engine), "Definitely")
+    }
+
+    func testCorrectAndDeliberateSpellingsStay() throws {
+        let engine = try makeEngine(words: ["definately"])
+        for text in [
+            "My favorite colour", "We went to the theatre", "I like to organise", "Go visit rodgers", "That was palin",
+            "She is stationary", "It's a compliment", "We hafta", "Ask Seperate", "I will definately",
+            "The ram and the wether"
+        ] {
+            XCTAssertNil(try correction(text, engine), text)
+        }
+    }
+
+    func testFingerSlipsAreStillReadAsSlips() throws {
+        let engine = try makeEngine()
+        for (text, expected) in [
+            ("I went to teh", "the"), ("I think abuot", "about"), ("I am goimg", "going"), ("See you tomorrpw", "tomorrow")
+        ] {
+            XCTAssertEqual(try correction(text, engine), expected, text)
+        }
+        // The first tap landed between R and T, so this was "turning" and not "running".
+        let host = MockKeyboardHost()
+        let keyboard = try makeKeyboard(host)
+        var centers = [Character: CGPoint]()
+        for case let button as KeyButton in keyboard.subviews {
+            if case .text(let label) = button.key, let letter = label.first, letter.isLetter {
+                centers[letter] = CGPoint(x: button.frame.midX, y: button.frame.midY)
+            }
+        }
+        let t = try XCTUnwrap(centers["t"]), r = try XCTUnwrap(centers["r"]), q = try XCTUnwrap(centers["q"])
+        let a = try XCTUnwrap(centers["a"])
+        let map = KeyboardKeyMap(pitch: t.x - r.x, rowHeight: a.y - q.y, keys: centers.map { ($0.key, $0.value) })
+        var taps = "rurning".compactMap { centers[$0] }
+        taps[0].x += (t.x - r.x) * 0.48
+        let context = try XCTUnwrap(WordContext(before: "The car was rurning", after: "", selected: false, shift: .off))
+        XCTAssertEqual(engine.correction(for: context, tapPoints: taps, keyMap: map), "turning")
+    }
+
+    func testDeleteBringsBackAMisspelling() throws {
+        let host = MockKeyboardHost()
+        let keyboard = try makeKeyboard(host)
+        try type("we live seperately ", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "We live separately ")
+        let delete = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .backspace })
+        delete.onPress?(.backspace, nil)
+        XCTAssertEqual(host.beforeCursor, "We live seperately")
+        try type(" ", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "We live seperately ")
+    }
+
+    func testSwipedWordSettlesTheContractionBeforeIt() throws {
+        for (typed, swiped, expected) in [
+            ("id", "go", "I'd go"), ("id ", "go", "I'd go"), ("but id ", "love", "But I'd love"),
+            ("ill ", "call", "I'll call"), ("were ", "going", "We're going"),
+            ("the id ", "go", "The id go"), ("shed ", "light", "Shed light"),
+            ("my id card. id ", "go", "My id card. Id go")
+        ] {
+            let host = MockKeyboardHost()
+            let keyboard = try makeKeyboard(host)
+            try type(typed, in: keyboard)
+            try swipe(swiped, in: keyboard)
+            XCTAssertEqual(host.beforeCursor, expected, "\(typed)~\(swiped)")
+        }
+
+        // Delete removes the swiped word first and then brings back the typed one with its space.
+        let host = MockKeyboardHost()
+        let keyboard = try makeKeyboard(host)
+        try type("id ", in: keyboard)
+        try swipe("go", in: keyboard)
+        let delete = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .backspace })
+        delete.onPress?(.backspace, nil)
+        XCTAssertEqual(host.beforeCursor, "I'd ")
+        delete.onPress?(.backspace, nil)
+        XCTAssertEqual(host.beforeCursor, "Id ")
+
+        // Text that was already there isn't touched.
+        host.beforeCursor = "Id "
+        keyboard.sync(cursorMoved: true)
+        try swipe("go", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Id go")
+    }
+
+    func testSwipeKeepsItsSpaceAfterACorrectionThatEndsInAnApostrophe() throws {
+        let host = MockKeyboardHost()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "Misspellings." + UUID().uuidString))
+        var preferences = KeyboardPreferences(defaults: defaults)
+        preferences.activeLanguage = .italian
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266),
+                                    userDictionary: UserDictionary(defaults: defaults, syncShared: false),
+                                    loadPreferences: { preferences })
+        keyboard.persistsPreferences = false
+        keyboard.host = host
+        defer { keyboard.setActiveLanguage(.english) }
+        keyboard.setActiveLanguage(.italian)
+        SwipeLexicon.warmUp(for: .italian)
+        keyboard.layoutIfNeeded()
+        keyboard.startEditing()
+
+        try type("un po", in: keyboard)
+        try swipe("di", in: keyboard)
+        XCTAssertEqual(host.beforeCursor, "Un po' di")
+        let delete = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .backspace })
+        delete.onPress?(.backspace, nil)
+        XCTAssertEqual(host.beforeCursor, "Un po' ")
+        delete.onPress?(.backspace, nil)
+        XCTAssertEqual(host.beforeCursor, "Un po")
+
+        for (text, expected) in [("Un po'", "Un po' di"), ("Un po’", "Un po’ di"), ("Parlo dell'", "Parlo dell'di")] {
+            host.beforeCursor = text
+            keyboard.sync(cursorMoved: true)
+            try swipe("di", in: keyboard)
+            XCTAssertEqual(host.beforeCursor, expected)
+        }
+    }
+
+    func testChoosingAnotherSwipedWordSettlesTheContractionAgain() throws {
+        for typed in ["id ", "id"] {
+            let host = MockKeyboardHost()
+            let keyboard = try makeKeyboard(host)
+            let bar = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? SuggestionBar }.first)
+            func choose(_ word: String) throws {
+                try XCTUnwrap(bar.visibleButtons.first { $0.title(for: .normal) == word }, word).sendActions(for: .touchUpInside)
+            }
+            let delete = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == .backspace })
+            try type(typed, in: keyboard)
+            try swipe("go", in: keyboard)
+            XCTAssertEqual(host.beforeCursor, "I'd go")
+            try choose("goo")
+            XCTAssertEqual(host.beforeCursor, "Id goo")
+            try choose("go")
+            XCTAssertEqual(host.beforeCursor, "I'd go")
+            delete.onPress?(.backspace, nil)
+            XCTAssertEqual(host.beforeCursor, "I'd ")
+            delete.onPress?(.backspace, nil)
+            XCTAssertEqual(host.beforeCursor, "I" + typed.dropFirst())
+
+            // With "goo" there is no correction left to undo.
+            host.beforeCursor = ""
+            keyboard.startEditing()
+            try type(typed, in: keyboard)
+            try swipe("go", in: keyboard)
+            try choose("goo")
+            delete.onPress?(.backspace, nil)
+            XCTAssertEqual(host.beforeCursor, "Id ")
+            delete.onPress?(.backspace, nil)
+            XCTAssertEqual(host.beforeCursor, "Id")
+        }
+    }
+
+    func testSoundsThatShareTheirFirstLetterAreCompared() throws {
+        for (language, typed, word) in [
+            (KeyboardLanguage.german, "zihmlich", "ziemlich"), (.german, "vihl", "viel"),
+            (.italian, "sufficente", "sufficiente"), (.italian, "superfice", "superficie")
+        ] {
+            let sounds = SpellingSounds.of(language)
+            let cost = try XCTUnwrap(sounds.cost(sounds.letters(typed), sounds.letters(word), limit: 3))
+            XCTAssertEqual(cost, 0.3, accuracy: 0.001, "\(language) \(typed)")
+        }
+    }
+
+    func testNextWordSettlesAnAccentOrApostrophe() throws {
+        let host = MockKeyboardHost()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MultilingualAccents.\(UUID().uuidString)"))
+        var preferences = KeyboardPreferences(defaults: defaults)
+        let keyboard = KeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 266),
+                                    userDictionary: UserDictionary(defaults: defaults, syncShared: false),
+                                    loadPreferences: { preferences })
+        keyboard.persistsPreferences = false
+        keyboard.host = host
+        defer { keyboard.setActiveLanguage(.english) }
+        func typed(_ text: String, in language: KeyboardLanguage) throws -> String? {
+            host.beforeCursor = ""
+            preferences.activeLanguage = language
+            keyboard.setActiveLanguage(language)
+            // Models normally load in the background after a language change.
+            SwipeLexicon.warmUp(for: language)
+            _ = ContextLanguageModel.shared(for: language)
+            keyboard.layoutIfNeeded()
+            keyboard.startEditing()
+            for ch in text {
+                let key: Key = ch == " " ? .space : .text(String(ch))
+                let button = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyButton }.first { $0.key == key && !$0.isHidden })
+                button.onPress?(key, nil)
+            }
+            return host.beforeCursor
+        }
+        for (language, text, expected) in [
+            (KeyboardLanguage.spanish, "no se que ", "No sé que "), (.spanish, "se fue ", "Se fue "),
+            (.italian, "questo e vero ", "Questo è vero "), (.italian, "pane e vino ", "Pane e vino "),
+            (.portuguese, "isso e verdade ", "Isso é verdade "), (.portuguese, "pai e filho ", "Pai e filho "),
+            (.french, "je vais a la ", "Je vais à la "), (.french, "il a une ", "Il a une ")
+        ] {
+            XCTAssertEqual(try typed(text, in: language), expected, "\(language) \(text)")
+        }
     }
 }

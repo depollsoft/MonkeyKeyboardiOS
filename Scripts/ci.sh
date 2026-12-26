@@ -16,7 +16,7 @@ Modes (combine any; default with no mode flags runs --unit --ui --archive):
 Options:
   --only-testing <spec>    Pass -only-testing:<spec> to test runs (repeatable)
   --skip-testing <spec>    Pass -skip-testing:<spec> to test runs (repeatable)
-  --derived-data <path>    DerivedData directory (default: temporary directory)
+  --derived-data <path>    Override DerivedData (local test-only runs reuse build/ci/DerivedData)
   --module-cache <path>    Clang module cache path (CLANG_MODULE_CACHE_PATH)
   --result-bundle <path>   Explicit .xcresult path (when running one test mode)
   --archive-path <path>    Explicit .xcarchive path (default: temp directory)
@@ -85,6 +85,13 @@ elapsed_sec() {
 work="$(mktemp -d "${TMPDIR:-/tmp}/monkeyboard.XXXXXX")"
 if [[ -z "$derived_data" ]]; then
   derived_data="$work/DerivedData"
+  # Reuse local test builds, but never share an active Xcode build database.
+  # Hold the lock through test-without-building so another run can't replace its products.
+  if [[ "${CI:-false}" == "false" && $run_archive -eq 0 ]] &&
+     (( run_unit || run_unit_catalyst || run_ui )) &&
+     mkdir -p build/ci && exec 9>>build/ci/build.lock && lockf -s -t 0 9; then
+    derived_data="$PWD/build/ci/DerivedData"
+  fi
 fi
 if [[ -z "$archive_path" ]]; then
   archive_path="$work/MonkeyBoard.xcarchive"
@@ -124,8 +131,13 @@ run_delivery_checks() {
   ruby -c fastlane/delivery.rb
   ruby -c fastlane/release_notes.rb
   ruby Scripts/test-delivery.rb
+  ruby Scripts/test-store-previews.rb
   python3 -m unittest Scripts/test-fetch-pr-commits.py
+  python3 -m unittest Scripts/test-find-merge-queue-run.py
   python3 -m unittest Scripts/test-report-xcresult.py
+  python3 -m unittest Scripts/test-archive-entitlements.py
+  python3 -m unittest Scripts/test-check-store-screenshots.py Scripts/test-store-listing.py Scripts/test-store-previews.py
+  python3 Scripts/check-store-screenshots.py fastlane/screenshots/en-US
   plutil -lint \
     App/Info.plist \
     Extension/Info.plist \
@@ -204,6 +216,26 @@ try:
     subprocess.run(["xcrun", "simctl", "shutdown", sys.argv[1]], timeout=15, check=False)
 except subprocess.TimeoutExpired:
     pass
+PY
+}
+
+# Turn off simulator services the tests never use. This writes the file that
+# `launchctl disable` keeps for each simulator, because it has to be in place
+# before the first boot: running launchctl afterwards competes with the startup
+# load it is meant to prevent and takes over four minutes on a CI runner.
+# If a future Xcode ignores the file, tests still run, only slower.
+disable_unused_simulator_services() {
+  python3 - "$1" Scripts/ci-simulator-disabled-jobs.txt <<'PY'
+import plistlib, sys
+from pathlib import Path
+
+udid, jobs_path = sys.argv[1:]
+lines = (line.strip() for line in Path(jobs_path).read_text(encoding="utf-8").splitlines())
+jobs = [line for line in lines if line and not line.startswith("#")]
+directory = Path(f"/private/var/tmp/com.apple.CoreSimulator.SimDevice.{udid}")
+directory.mkdir(mode=0o700, exist_ok=True)
+(directory / "disabled.plist").write_bytes(plistlib.dumps(dict.fromkeys(jobs, True)))
+print(f"Turned off {len(jobs)} unused simulator services")
 PY
 }
 
@@ -357,7 +389,7 @@ run_archive_check() {
   local extra_flags=()
   if [[ "$ci_archive" == "1" ]]; then
     # CI verifies the unsigned bundle and discards the archive, so compile files
-    # in parallel (singlefile) and skip dsymutil. Deploy workflows keep wholemodule + dSYM.
+    # in parallel (singlefile) and skip dsymutil. Archives that ship keep wholemodule + dSYM.
     extra_flags+=(DEBUG_INFORMATION_FORMAT=dwarf SWIFT_COMPILATION_MODE=singlefile)
   fi
   rm -rf "$archive_path"
@@ -370,6 +402,7 @@ run_archive_check() {
     -destination 'generic/platform=iOS' \
     -configuration Release \
     -archivePath "$archive_path" \
+    DEVELOPMENT_TEAM=43AWMS3YJX \
     CODE_SIGNING_ALLOWED=NO \
     "${common_build_flags[@]}" \
     "${extra_flags[@]+"${extra_flags[@]}"}" \
@@ -401,6 +434,12 @@ if [[ $run_unit -eq 1 || $run_ui -eq 1 ]]; then
   sim_t1="$(now_sec)"
   echo "Selected simulator: $sim_info"
   echo "[timing] sim_select=$(elapsed_sec "$sim_t0" "$sim_t1")s"
+  # Before any suite boots the simulator, including unit tests run ahead of UI tests.
+  if [[ $run_ui -eq 1 && "${CI:-false}" == "true" ]]; then
+    shutdown_simulator "$simulator"
+    disable_unused_simulator_services "$simulator" \
+      || echo "::warning::Could not turn off unused simulator services."
+  fi
 fi
 
 if [[ $run_unit_catalyst -eq 1 ]]; then

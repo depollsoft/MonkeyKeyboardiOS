@@ -13,6 +13,10 @@ on:
         required: false
         default: false
   workflow_dispatch:
+  # Main normally reuses merge queue results instead of rerunning CI. Only
+  # caches saved on main are visible to every branch, so refresh them weekly.
+  schedule:
+    - cron: '17 9 * * 1'
 
 permissions:
   contents: read
@@ -56,7 +60,9 @@ jobs:
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'run-ui-tests')
     runs-on: xcode-27
-    timeout-minutes: 15
+    # A normal run takes 12 to 15 minutes. Leave room for one retried test:
+    # hitting this limit costs a whole new merge queue run.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -126,10 +132,25 @@ jobs:
           restore-keys: |
             xcode-sdk-v1-${{ runner.os }}-xcode27.1-archive-
       - name: Build and verify unsigned device archive
+        env:
+          # Main ships the merge queue's archive, so build that one in full.
+          MB_CI_FAST_ARCHIVE: ${{ github.event_name == 'merge_group' && '0' || '1' }}
         run: |
-          Scripts/ci.sh --archive --ci-archive \
+          Scripts/ci.sh --archive \
             --derived-data "$RUNNER_TEMP/MonkeyBoardDerivedData" \
             --archive-path "$RUNNER_TEMP/MonkeyBoard.xcarchive"
+      - name: Package archive for delivery
+        if: github.event_name == 'merge_group'
+        run: tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/ios-unsigned-$GITHUB_SHA.tar.gz" MonkeyBoard.xcarchive
+      - name: Upload archive for delivery
+        if: github.event_name == 'merge_group'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-unsigned-${{ github.sha }}.tar.gz
+          path: ${{ runner.temp }}/ios-unsigned-${{ github.sha }}.tar.gz
+          archive: false
+          overwrite: true
+          retention-days: 3
 
   ci:
     name: CI

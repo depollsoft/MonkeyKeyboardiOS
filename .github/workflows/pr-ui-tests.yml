@@ -13,7 +13,7 @@ jobs:
     name: UI tests (${{ matrix.shard }})
     if: github.event.label.name == 'run-ui-tests'
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

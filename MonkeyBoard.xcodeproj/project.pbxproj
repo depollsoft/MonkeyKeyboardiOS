@@ -10,40 +10,152 @@
 		0FD91C2AFFF4ACAC21FEA6A5 /* KeyButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E227CD36753A2D9438472498 /* KeyButton.swift */; };
 		0FF0F4507B673EFC4A17382A /* KeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92863047F040D5CF0A8090AB /* KeyboardView.swift */; };
 		16FEA1D1CC7D6728706219D1 /* TypingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31206BC8659F1581951EF1E /* TypingState.swift */; };
+		5C4EE75A0011002200330001 /* StoreScreenshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C4EE75A0011002200330002 /* StoreScreenshots.swift */; };
 		194777D3F29500D5C40BBE28 /* KeyboardUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0BBA8E7B35D544FADF7521F /* KeyboardUITests.swift */; };
 		23226428BD2AED053A70E262 /* English.txt in Resources */ = {isa = PBXBuildFile; fileRef = B9942B123D5BCEB8C396785D /* English.txt */; };
 		375773DFD483DFEB63C1EF36 /* KeyButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E227CD36753A2D9438472498 /* KeyButton.swift */; };
 		38F96758B33825A11C43D7A1 /* KeyboardSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCE3395D6E721B5C74CA078A /* KeyboardSettings.swift */; };
 		40A1B2C3D4E5F60718293A01 /* UserDictionary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A1B2C3D4E5F60718293A00 /* UserDictionary.swift */; };
+		40A1B2C3D4E5F60718293B01 /* PhraseLearning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A1B2C3D4E5F60718293B00 /* PhraseLearning.swift */; };
 		40A1B2C3D4E5F60718293A02 /* UserDictionary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A1B2C3D4E5F60718293A00 /* UserDictionary.swift */; };
+		40A1B2C3D4E5F60718293B02 /* PhraseLearning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A1B2C3D4E5F60718293B00 /* PhraseLearning.swift */; };
 		40A1B2C3D4E5F60718293A03 /* UserDictionary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A1B2C3D4E5F60718293A00 /* UserDictionary.swift */; };
+		40A1B2C3D4E5F60718293B03 /* PhraseLearning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40A1B2C3D4E5F60718293B00 /* PhraseLearning.swift */; };
 		C07E00010000000000000001 /* ContextModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07EF0010000000000000001 /* ContextModel.swift */; };
 		E92A00010000000000000001 /* EnglishPredictor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92AF0010000000000000001 /* EnglishPredictor.swift */; };
+		E92B00010000000000000001 /* SwipeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92BF0010000000000000001 /* SwipeModel.swift */; };
 		E00100010000000000000001 /* EmojiCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0010000000000000001 /* EmojiCatalog.swift */; };
 		E00100020000000000000001 /* EmojiPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0020000000000000001 /* EmojiPanel.swift */; };
 		E00100030000000000000001 /* ClipboardHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0030000000000000001 /* ClipboardHistory.swift */; };
 		E00100040000000000000001 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0040000000000000001 /* ClipboardPanel.swift */; };
 		C07E00010000000000000002 /* ContextModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07EF0010000000000000001 /* ContextModel.swift */; };
 		E92A00010000000000000002 /* EnglishPredictor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92AF0010000000000000001 /* EnglishPredictor.swift */; };
+		E92B00010000000000000002 /* SwipeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92BF0010000000000000001 /* SwipeModel.swift */; };
 		E00100010000000000000002 /* EmojiCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0010000000000000001 /* EmojiCatalog.swift */; };
 		E00100020000000000000002 /* EmojiPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0020000000000000001 /* EmojiPanel.swift */; };
 		E00100030000000000000002 /* ClipboardHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0030000000000000001 /* ClipboardHistory.swift */; };
 		E00100040000000000000002 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0040000000000000001 /* ClipboardPanel.swift */; };
 		C07E00010000000000000003 /* ContextModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07EF0010000000000000001 /* ContextModel.swift */; };
 		E92A00010000000000000003 /* EnglishPredictor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92AF0010000000000000001 /* EnglishPredictor.swift */; };
+		E92B00010000000000000003 /* SwipeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92BF0010000000000000001 /* SwipeModel.swift */; };
 		E00100010000000000000003 /* EmojiCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0010000000000000001 /* EmojiCatalog.swift */; };
 		E00100020000000000000003 /* EmojiPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0020000000000000001 /* EmojiPanel.swift */; };
 		E00100030000000000000003 /* ClipboardHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0030000000000000001 /* ClipboardHistory.swift */; };
 		E00100040000000000000003 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E001F0040000000000000001 /* ClipboardPanel.swift */; };
 		C07E00020000000000000001 /* ContextModel.bin in Resources */ = {isa = PBXBuildFile; fileRef = C07EF0020000000000000001 /* ContextModel.bin */; };
 		E92A00020000000000000001 /* EnglishPredictor.bin in Resources */ = {isa = PBXBuildFile; fileRef = E92AF0020000000000000001 /* EnglishPredictor.bin */; };
+		E92B00020000000000000001 /* SwipeModel.bin in Resources */ = {isa = PBXBuildFile; fileRef = E92BF0020000000000000001 /* SwipeModel.bin */; };
 		E00100050000000000000001 /* Emoji.txt in Resources */ = {isa = PBXBuildFile; fileRef = E001F0050000000000000001 /* Emoji.txt */; };
 		C07E00020000000000000002 /* ContextModel.bin in Resources */ = {isa = PBXBuildFile; fileRef = C07EF0020000000000000001 /* ContextModel.bin */; };
 		E92A00020000000000000002 /* EnglishPredictor.bin in Resources */ = {isa = PBXBuildFile; fileRef = E92AF0020000000000000001 /* EnglishPredictor.bin */; };
+		E92B00020000000000000002 /* SwipeModel.bin in Resources */ = {isa = PBXBuildFile; fileRef = E92BF0020000000000000001 /* SwipeModel.bin */; };
 		E00100050000000000000002 /* Emoji.txt in Resources */ = {isa = PBXBuildFile; fileRef = E001F0050000000000000001 /* Emoji.txt */; };
 		C07E00020000000000000003 /* ContextModel.bin in Resources */ = {isa = PBXBuildFile; fileRef = C07EF0020000000000000001 /* ContextModel.bin */; };
 		E92A00020000000000000003 /* EnglishPredictor.bin in Resources */ = {isa = PBXBuildFile; fileRef = E92AF0020000000000000001 /* EnglishPredictor.bin */; };
+		E92B00020000000000000003 /* SwipeModel.bin in Resources */ = {isa = PBXBuildFile; fileRef = E92BF0020000000000000001 /* SwipeModel.bin */; };
 		E00100050000000000000003 /* Emoji.txt in Resources */ = {isa = PBXBuildFile; fileRef = E001F0050000000000000001 /* Emoji.txt */; };
+		57EAD10950E695F3E56A00DF /* KeyboardLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 167A937C312E479636FF941D /* KeyboardLanguage.swift */; };
+		12365AF5F72AF8366555506F /* KeyboardLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 167A937C312E479636FF941D /* KeyboardLanguage.swift */; };
+		B824E711C07B24A9CB191E05 /* KeyboardLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 167A937C312E479636FF941D /* KeyboardLanguage.swift */; };
+		2A269AFF67A225AC23964741 /* Misspellings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2C8727CE95508B93E7EBCC /* Misspellings.swift */; };
+		002DAFAA784E5CB2B9D31BBF /* MultilingualCompletions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC73DEF5D8D43CA2A2C1279A /* MultilingualCompletions.swift */; };
+		01BD228C0BCC19959651AB06 /* Misspellings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2C8727CE95508B93E7EBCC /* Misspellings.swift */; };
+		D0983BEE281C96A81C87BD30 /* MultilingualCompletions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC73DEF5D8D43CA2A2C1279A /* MultilingualCompletions.swift */; };
+		E2D9673A2BAB842D358ACEC6 /* Misspellings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2C8727CE95508B93E7EBCC /* Misspellings.swift */; };
+		95FD59212A43242727460751 /* MultilingualCompletions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC73DEF5D8D43CA2A2C1279A /* MultilingualCompletions.swift */; };
+		D7FE81F96B1E8A5C5040A3B8 /* LanguageSwitcherPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2338CB5148F5D2AB660FA0BC /* LanguageSwitcherPanel.swift */; };
+		FE7064A4BD922E9C73885678 /* LanguageSwitcherPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2338CB5148F5D2AB660FA0BC /* LanguageSwitcherPanel.swift */; };
+		E16AC9BD8D5EF64EEC627CB5 /* LanguageSwitcherPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2338CB5148F5D2AB660FA0BC /* LanguageSwitcherPanel.swift */; };
+		4A98E1F6776FE69A2EEFFCDC /* Words_es.txt in Resources */ = {isa = PBXBuildFile; fileRef = B64A692B3125C50B79E95D79 /* Words_es.txt */; settings = {ASSET_TAGS = ("lang-es", ); }; };
+		00B4C34234E25797BA1D9A1C /* Words_es.txt in Resources */ = {isa = PBXBuildFile; fileRef = B64A692B3125C50B79E95D79 /* Words_es.txt */; };
+		DBD76B5CCA98A113618AED3E /* ContextModel_es.bin in Resources */ = {isa = PBXBuildFile; fileRef = EEF394AE1EBD9B8FE6247AFB /* ContextModel_es.bin */; settings = {ASSET_TAGS = ("lang-es", ); }; };
+		91CACC7A89DB9B3FA4C09B06 /* ContextModel_es.bin in Resources */ = {isa = PBXBuildFile; fileRef = EEF394AE1EBD9B8FE6247AFB /* ContextModel_es.bin */; };
+		099617A4FEFBABE63B3DD7BF /* Predictor_es.bin in Resources */ = {isa = PBXBuildFile; fileRef = 58EE0ADEAABB3ECA69102FE9 /* Predictor_es.bin */; settings = {ASSET_TAGS = ("lang-es", ); }; };
+		AC9D15B2562E252239937C63 /* Predictor_es.bin in Resources */ = {isa = PBXBuildFile; fileRef = 58EE0ADEAABB3ECA69102FE9 /* Predictor_es.bin */; };
+		E4A7839CBE1252D121F60C78 /* SwipeModel_es.bin in Resources */ = {isa = PBXBuildFile; fileRef = 004E97CB0B9A8D8DD87ED0BE /* SwipeModel_es.bin */; settings = {ASSET_TAGS = ("lang-es", ); }; };
+		34720B75518F9ACF7F26AE87 /* SwipeModel_es.bin in Resources */ = {isa = PBXBuildFile; fileRef = 004E97CB0B9A8D8DD87ED0BE /* SwipeModel_es.bin */; };
+		6812A2B7C20E5E8CFFA60145 /* Emoji_es.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9D0310B13120698C78E9BC66 /* Emoji_es.txt */; settings = {ASSET_TAGS = ("lang-es", ); }; };
+		2C0CD331E393953CD54946F9 /* Emoji_es.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9D0310B13120698C78E9BC66 /* Emoji_es.txt */; };
+		43172FF9B27EF3C84C77AD8A /* Words_fr.txt in Resources */ = {isa = PBXBuildFile; fileRef = 236D4ABB77C23F576C7D370E /* Words_fr.txt */; settings = {ASSET_TAGS = ("lang-fr", ); }; };
+		A965195A79BDF2EF86FD7AA5 /* Words_fr.txt in Resources */ = {isa = PBXBuildFile; fileRef = 236D4ABB77C23F576C7D370E /* Words_fr.txt */; };
+		271B30AF714C219AC32B9CB0 /* ContextModel_fr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 43D880895AF05FB06B742867 /* ContextModel_fr.bin */; settings = {ASSET_TAGS = ("lang-fr", ); }; };
+		EEE9F80D232561BC3C325312 /* ContextModel_fr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 43D880895AF05FB06B742867 /* ContextModel_fr.bin */; };
+		D4EE1FBD2DB43D9BCBEA5A85 /* Predictor_fr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1B348B0F506D8FB7D9C6D22A /* Predictor_fr.bin */; settings = {ASSET_TAGS = ("lang-fr", ); }; };
+		7EDEFC63E35626CBA5F7820D /* Predictor_fr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1B348B0F506D8FB7D9C6D22A /* Predictor_fr.bin */; };
+		23625DE39B4F701E616151C9 /* SwipeModel_fr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 3A4B2705684ECC1B47F7A054 /* SwipeModel_fr.bin */; settings = {ASSET_TAGS = ("lang-fr", ); }; };
+		FDEA4CD565F17AF5FCDF5E4E /* SwipeModel_fr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 3A4B2705684ECC1B47F7A054 /* SwipeModel_fr.bin */; };
+		577D445F133A03AAFF238029 /* Emoji_fr.txt in Resources */ = {isa = PBXBuildFile; fileRef = BF98A3D9510D5BD358EDA124 /* Emoji_fr.txt */; settings = {ASSET_TAGS = ("lang-fr", ); }; };
+		253684CC662FCF247F7E7291 /* Emoji_fr.txt in Resources */ = {isa = PBXBuildFile; fileRef = BF98A3D9510D5BD358EDA124 /* Emoji_fr.txt */; };
+		BF4C54FDB1C5B778D1529E54 /* Words_de.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2EF20E7427191BB936074AA5 /* Words_de.txt */; settings = {ASSET_TAGS = ("lang-de", ); }; };
+		D63BCBFB5301D76897236395 /* Words_de.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2EF20E7427191BB936074AA5 /* Words_de.txt */; };
+		D98E8D231C12A4C153B4BA8C /* ContextModel_de.bin in Resources */ = {isa = PBXBuildFile; fileRef = 9CC2072A82A35EC35F44EB8A /* ContextModel_de.bin */; settings = {ASSET_TAGS = ("lang-de", ); }; };
+		6DCCDCCA7675A3641B206035 /* ContextModel_de.bin in Resources */ = {isa = PBXBuildFile; fileRef = 9CC2072A82A35EC35F44EB8A /* ContextModel_de.bin */; };
+		3E73656A70E4B0A3E6D66115 /* Predictor_de.bin in Resources */ = {isa = PBXBuildFile; fileRef = 69451C9D1EA7A78F0AAFA61C /* Predictor_de.bin */; settings = {ASSET_TAGS = ("lang-de", ); }; };
+		0E5AC6D3ABE14D8835F1B2C3 /* Predictor_de.bin in Resources */ = {isa = PBXBuildFile; fileRef = 69451C9D1EA7A78F0AAFA61C /* Predictor_de.bin */; };
+		A7F460C2551267F7EFDFF6DE /* SwipeModel_de.bin in Resources */ = {isa = PBXBuildFile; fileRef = 223668134195B1B1D652B7A1 /* SwipeModel_de.bin */; settings = {ASSET_TAGS = ("lang-de", ); }; };
+		E1A4A4F2C24C769FC8EAD92A /* SwipeModel_de.bin in Resources */ = {isa = PBXBuildFile; fileRef = 223668134195B1B1D652B7A1 /* SwipeModel_de.bin */; };
+		346E862F785B26754F56DAFE /* Emoji_de.txt in Resources */ = {isa = PBXBuildFile; fileRef = 82D2C5856C2D601082A7D35F /* Emoji_de.txt */; settings = {ASSET_TAGS = ("lang-de", ); }; };
+		E57C9D53C5964898798808D2 /* Emoji_de.txt in Resources */ = {isa = PBXBuildFile; fileRef = 82D2C5856C2D601082A7D35F /* Emoji_de.txt */; };
+		8B888F26DAF9646D174CAF98 /* Words_pt.txt in Resources */ = {isa = PBXBuildFile; fileRef = 99A821383F07F8874CE0DDBD /* Words_pt.txt */; settings = {ASSET_TAGS = ("lang-pt", ); }; };
+		0D9CD4EAE46DDE7F17FE9B87 /* Words_pt.txt in Resources */ = {isa = PBXBuildFile; fileRef = 99A821383F07F8874CE0DDBD /* Words_pt.txt */; };
+		4965645E1BE504CCEE469135 /* ContextModel_pt.bin in Resources */ = {isa = PBXBuildFile; fileRef = C65F6DD0F9D25283906E94FC /* ContextModel_pt.bin */; settings = {ASSET_TAGS = ("lang-pt", ); }; };
+		710874DFD81447A59741C165 /* ContextModel_pt.bin in Resources */ = {isa = PBXBuildFile; fileRef = C65F6DD0F9D25283906E94FC /* ContextModel_pt.bin */; };
+		2A411706F91EF22B3334702D /* Predictor_pt.bin in Resources */ = {isa = PBXBuildFile; fileRef = F40FDFA5F5EABEAFB909B599 /* Predictor_pt.bin */; settings = {ASSET_TAGS = ("lang-pt", ); }; };
+		E3A1621BDEB9F07C3556DB92 /* Predictor_pt.bin in Resources */ = {isa = PBXBuildFile; fileRef = F40FDFA5F5EABEAFB909B599 /* Predictor_pt.bin */; };
+		3875986C976B979CD036AAA0 /* SwipeModel_pt.bin in Resources */ = {isa = PBXBuildFile; fileRef = A32EB3CFE659731F6BC48C25 /* SwipeModel_pt.bin */; settings = {ASSET_TAGS = ("lang-pt", ); }; };
+		FAB04986E9667FB36B6DCF19 /* SwipeModel_pt.bin in Resources */ = {isa = PBXBuildFile; fileRef = A32EB3CFE659731F6BC48C25 /* SwipeModel_pt.bin */; };
+		EE97239F1050782782821FCF /* Emoji_pt.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5089ACF67206BD9E0F7F5639 /* Emoji_pt.txt */; settings = {ASSET_TAGS = ("lang-pt", ); }; };
+		4D36F9E277348E0CB4725333 /* Emoji_pt.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5089ACF67206BD9E0F7F5639 /* Emoji_pt.txt */; };
+		E0F961803702F73D8101BBDC /* Words_it.txt in Resources */ = {isa = PBXBuildFile; fileRef = 937381DA2BD8D1DF9A16B6CD /* Words_it.txt */; settings = {ASSET_TAGS = ("lang-it", ); }; };
+		0F15F0EBFDD279AE25A9BE9C /* Words_it.txt in Resources */ = {isa = PBXBuildFile; fileRef = 937381DA2BD8D1DF9A16B6CD /* Words_it.txt */; };
+		A8C5A9B69A4AD3B8A5ABF07C /* ContextModel_it.bin in Resources */ = {isa = PBXBuildFile; fileRef = 4822D301CA33EB9DCD37751B /* ContextModel_it.bin */; settings = {ASSET_TAGS = ("lang-it", ); }; };
+		9B6FF4864317900E13514290 /* ContextModel_it.bin in Resources */ = {isa = PBXBuildFile; fileRef = 4822D301CA33EB9DCD37751B /* ContextModel_it.bin */; };
+		242299FA652C9C0807C3258F /* Predictor_it.bin in Resources */ = {isa = PBXBuildFile; fileRef = 9C179DDD7B8EA4ECF6CD0E75 /* Predictor_it.bin */; settings = {ASSET_TAGS = ("lang-it", ); }; };
+		340A59131FCB0B9CAA86CA96 /* Predictor_it.bin in Resources */ = {isa = PBXBuildFile; fileRef = 9C179DDD7B8EA4ECF6CD0E75 /* Predictor_it.bin */; };
+		F4D2FA40F6C72E2CCF994DF0 /* SwipeModel_it.bin in Resources */ = {isa = PBXBuildFile; fileRef = 0493A461CF35FEE48C434B09 /* SwipeModel_it.bin */; settings = {ASSET_TAGS = ("lang-it", ); }; };
+		C1323AF064F4114063146A38 /* SwipeModel_it.bin in Resources */ = {isa = PBXBuildFile; fileRef = 0493A461CF35FEE48C434B09 /* SwipeModel_it.bin */; };
+		D07FA7B995751DDEDFA5AB2E /* Emoji_it.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5B0686C594FF0BD0BFC84409 /* Emoji_it.txt */; settings = {ASSET_TAGS = ("lang-it", ); }; };
+		D3E77385FAB428DA95927A05 /* Emoji_it.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5B0686C594FF0BD0BFC84409 /* Emoji_it.txt */; };
+		74AD530946A54AEB7E6BEFC3 /* Words_ru.txt in Resources */ = {isa = PBXBuildFile; fileRef = F4BE69180C541A36DE418E14 /* Words_ru.txt */; settings = {ASSET_TAGS = ("lang-ru", ); }; };
+		F10DA5301B609CA90B7B9DC1 /* Words_ru.txt in Resources */ = {isa = PBXBuildFile; fileRef = F4BE69180C541A36DE418E14 /* Words_ru.txt */; };
+		4F2CEB45EB62188A7CB02163 /* ContextModel_ru.bin in Resources */ = {isa = PBXBuildFile; fileRef = E4D295F5C4124497B2FE61E3 /* ContextModel_ru.bin */; settings = {ASSET_TAGS = ("lang-ru", ); }; };
+		0A3A5088C72E6848B8130A29 /* ContextModel_ru.bin in Resources */ = {isa = PBXBuildFile; fileRef = E4D295F5C4124497B2FE61E3 /* ContextModel_ru.bin */; };
+		46A18B2F63CA1762B8C86F61 /* Predictor_ru.bin in Resources */ = {isa = PBXBuildFile; fileRef = 4D2336AB64F71ED25C6A2347 /* Predictor_ru.bin */; settings = {ASSET_TAGS = ("lang-ru", ); }; };
+		FEB6627EA06D6DDCB98D6CD8 /* Predictor_ru.bin in Resources */ = {isa = PBXBuildFile; fileRef = 4D2336AB64F71ED25C6A2347 /* Predictor_ru.bin */; };
+		F26CA24BA3E61C884A51312E /* SwipeModel_ru.bin in Resources */ = {isa = PBXBuildFile; fileRef = 2D03FBAB794838A1A865B2BD /* SwipeModel_ru.bin */; settings = {ASSET_TAGS = ("lang-ru", ); }; };
+		7F48DAC25242BCB960014073 /* SwipeModel_ru.bin in Resources */ = {isa = PBXBuildFile; fileRef = 2D03FBAB794838A1A865B2BD /* SwipeModel_ru.bin */; };
+		5CCC614A84ADE03CCA022E3C /* Emoji_ru.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5E87DED8D80C4A2C86A1494E /* Emoji_ru.txt */; settings = {ASSET_TAGS = ("lang-ru", ); }; };
+		7255AE1CC409D5B0F15B2719 /* Emoji_ru.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5E87DED8D80C4A2C86A1494E /* Emoji_ru.txt */; };
+		83DB698C17CB8EDE49D29FAB /* Words_ar.txt in Resources */ = {isa = PBXBuildFile; fileRef = F6BF2C1D7FD5BA1F57B49586 /* Words_ar.txt */; settings = {ASSET_TAGS = ("lang-ar", ); }; };
+		BAA5099064C2F5DFAF191860 /* Words_ar.txt in Resources */ = {isa = PBXBuildFile; fileRef = F6BF2C1D7FD5BA1F57B49586 /* Words_ar.txt */; };
+		B8F280B2C66D0E0AA12630F9 /* ContextModel_ar.bin in Resources */ = {isa = PBXBuildFile; fileRef = E93BC15FFD0A8B13603D9369 /* ContextModel_ar.bin */; settings = {ASSET_TAGS = ("lang-ar", ); }; };
+		358B8FE27CEAAFE703809101 /* ContextModel_ar.bin in Resources */ = {isa = PBXBuildFile; fileRef = E93BC15FFD0A8B13603D9369 /* ContextModel_ar.bin */; };
+		F7A295363491A4D3D764B06E /* Predictor_ar.bin in Resources */ = {isa = PBXBuildFile; fileRef = 80A1F485E7F9AD2C614C7E83 /* Predictor_ar.bin */; settings = {ASSET_TAGS = ("lang-ar", ); }; };
+		B2E6D67F3A8B7793AE0378FF /* Predictor_ar.bin in Resources */ = {isa = PBXBuildFile; fileRef = 80A1F485E7F9AD2C614C7E83 /* Predictor_ar.bin */; };
+		BC877F39F6DFC78763D19048 /* SwipeModel_ar.bin in Resources */ = {isa = PBXBuildFile; fileRef = 0334ECFB1BA86DD53899AACA /* SwipeModel_ar.bin */; settings = {ASSET_TAGS = ("lang-ar", ); }; };
+		CE09FD484770D1B93E07FAC9 /* SwipeModel_ar.bin in Resources */ = {isa = PBXBuildFile; fileRef = 0334ECFB1BA86DD53899AACA /* SwipeModel_ar.bin */; };
+		8FEC9B3629D076CFBA40323A /* Emoji_ar.txt in Resources */ = {isa = PBXBuildFile; fileRef = A89041EF46B013B5D657CC62 /* Emoji_ar.txt */; settings = {ASSET_TAGS = ("lang-ar", ); }; };
+		47379EB189702EDDF303C7F4 /* Emoji_ar.txt in Resources */ = {isa = PBXBuildFile; fileRef = A89041EF46B013B5D657CC62 /* Emoji_ar.txt */; };
+		02E9E2D8F9D0A731A9F5B9FE /* Words_tr.txt in Resources */ = {isa = PBXBuildFile; fileRef = 985511F768B37FFDB00F9D48 /* Words_tr.txt */; settings = {ASSET_TAGS = ("lang-tr", ); }; };
+		51AE7F7223917F40527DE2D2 /* Words_tr.txt in Resources */ = {isa = PBXBuildFile; fileRef = 985511F768B37FFDB00F9D48 /* Words_tr.txt */; };
+		287837BF031FA5CA69B789E3 /* ContextModel_tr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 07BC5E25551DD1F399FB6EEB /* ContextModel_tr.bin */; settings = {ASSET_TAGS = ("lang-tr", ); }; };
+		EA5B0E1956BE1C64F3212CB5 /* ContextModel_tr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 07BC5E25551DD1F399FB6EEB /* ContextModel_tr.bin */; };
+		F278CFF2B35E5A85C38CC1BB /* Predictor_tr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 838153145F86C04A83E418F9 /* Predictor_tr.bin */; settings = {ASSET_TAGS = ("lang-tr", ); }; };
+		AC1E7D59F1A2502555F4499E /* Predictor_tr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 838153145F86C04A83E418F9 /* Predictor_tr.bin */; };
+		E118F7D75F4A734DBE55C4EB /* SwipeModel_tr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 80AC1EA5577B2E33BDBF738D /* SwipeModel_tr.bin */; settings = {ASSET_TAGS = ("lang-tr", ); }; };
+		FC2171D1AE700801E05906B4 /* SwipeModel_tr.bin in Resources */ = {isa = PBXBuildFile; fileRef = 80AC1EA5577B2E33BDBF738D /* SwipeModel_tr.bin */; };
+		5CA50CD24716E254E260692E /* Emoji_tr.txt in Resources */ = {isa = PBXBuildFile; fileRef = 093BF4C675957FAC508BEFC9 /* Emoji_tr.txt */; settings = {ASSET_TAGS = ("lang-tr", ); }; };
+		AA08FC6E25701D3666CE1945 /* Emoji_tr.txt in Resources */ = {isa = PBXBuildFile; fileRef = 093BF4C675957FAC508BEFC9 /* Emoji_tr.txt */; };
+		790CC4A1FE03BEED9825ADD5 /* Words_id.txt in Resources */ = {isa = PBXBuildFile; fileRef = 39F5E06C1F2BDA9F93F76119 /* Words_id.txt */; settings = {ASSET_TAGS = ("lang-id", ); }; };
+		973FBD7BEA986C2CB9353AF1 /* Words_id.txt in Resources */ = {isa = PBXBuildFile; fileRef = 39F5E06C1F2BDA9F93F76119 /* Words_id.txt */; };
+		5942A465E8A19C84B52BFF55 /* ContextModel_id.bin in Resources */ = {isa = PBXBuildFile; fileRef = 0A3B36A6317FA1B1132CFC1A /* ContextModel_id.bin */; settings = {ASSET_TAGS = ("lang-id", ); }; };
+		79BF5483B1C96D707FEFEF22 /* ContextModel_id.bin in Resources */ = {isa = PBXBuildFile; fileRef = 0A3B36A6317FA1B1132CFC1A /* ContextModel_id.bin */; };
+		C135581CE8542B10C1DA36F1 /* Predictor_id.bin in Resources */ = {isa = PBXBuildFile; fileRef = F965F4AA2F952C0521CE5C8C /* Predictor_id.bin */; settings = {ASSET_TAGS = ("lang-id", ); }; };
+		3EFEC1D1DB71530761F1C6C6 /* Predictor_id.bin in Resources */ = {isa = PBXBuildFile; fileRef = F965F4AA2F952C0521CE5C8C /* Predictor_id.bin */; };
+		0DEFDD6916590F8545768310 /* SwipeModel_id.bin in Resources */ = {isa = PBXBuildFile; fileRef = 061FE8729F07AC958CDC2B8E /* SwipeModel_id.bin */; settings = {ASSET_TAGS = ("lang-id", ); }; };
+		77093E731E0C89AC96E0BCB4 /* SwipeModel_id.bin in Resources */ = {isa = PBXBuildFile; fileRef = 061FE8729F07AC958CDC2B8E /* SwipeModel_id.bin */; };
+		C2CA480925BE969098A81257 /* Emoji_id.txt in Resources */ = {isa = PBXBuildFile; fileRef = 426D54A5BCD998583784F175 /* Emoji_id.txt */; settings = {ASSET_TAGS = ("lang-id", ); }; };
+		D4586E88AA91901A2F850D6D /* Emoji_id.txt in Resources */ = {isa = PBXBuildFile; fileRef = 426D54A5BCD998583784F175 /* Emoji_id.txt */; };
 		3D6FD8D57DE164633CFFC44C /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8DF70CC5D9E61B3FC8414E4E /* AppIcon.icon */; };
 		47B367D930BB7BC997E92698 /* KeyButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E227CD36753A2D9438472498 /* KeyButton.swift */; };
 		48D3C87477B35C3330BFA039 /* KeyboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A1A7F0BA1E858DBD47566E /* KeyboardLayout.swift */; };
@@ -57,6 +169,7 @@
 		64A4525F1C441654E0965A1F /* TypingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31206BC8659F1581951EF1E /* TypingState.swift */; };
 		6B58DB8B08AB53604E24DE97 /* KeyboardExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 88EC9F769AD17D65B714BD98 /* KeyboardExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		6E43361759FAD7C989DD8D2A /* KeyboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFF45281CAE6ED14B450C3A9 /* KeyboardTests.swift */; };
+		D6A92AEAB15020BE970D898A /* MultilingualKeyboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8642589CBB8AC231744D6E /* MultilingualKeyboardTests.swift */; };
 		73ABDEC6A3857550C4BBB9D4 /* SwipeInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AE7AE19145CB30FB4E7F552 /* SwipeInput.swift */; };
 		7D332E9F673F8E3B53C8BBDA /* Completions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FE26E85B690EAF83E0F0281 /* Completions.swift */; };
 		8006402A1F33A305F824B7A3 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D377B68DC24BB871CFADFC07 /* Foundation.framework */; };
@@ -104,7 +217,135 @@
 		D1C700040000000000000001 /* DictationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7F0040000000000000001 /* DictationPanel.swift */; };
 		D1C700040000000000000002 /* DictationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7F0040000000000000001 /* DictationPanel.swift */; };
 		D1C700040000000000000003 /* DictationPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C7F0040000000000000001 /* DictationPanel.swift */; };
+		7B0000010000000000000001 /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0010000000000000001 /* KeyboardTheme.swift */; };
+		7B0000010000000000000002 /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0010000000000000001 /* KeyboardTheme.swift */; };
+		7B0000010000000000000003 /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0010000000000000001 /* KeyboardTheme.swift */; };
+		7B0000020000000000000001 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0020000000000000001 /* ThemeStore.swift */; };
+		7B0000020000000000000002 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0020000000000000001 /* ThemeStore.swift */; };
+		7B0000020000000000000003 /* ThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0020000000000000001 /* ThemeStore.swift */; };
+		7B0000030000000000000001 /* ItermColorSchemeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0030000000000000001 /* ItermColorSchemeService.swift */; };
+		7B0000030000000000000002 /* ItermColorSchemeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0030000000000000001 /* ItermColorSchemeService.swift */; };
+		7B0000040000000000000001 /* ThemeBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0040000000000000001 /* ThemeBrowserView.swift */; };
+		7B0000050000000000000001 /* AppThemeOverride.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0050000000000000001 /* AppThemeOverride.swift */; };
+		7B0000050000000000000002 /* AppThemeOverride.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0050000000000000001 /* AppThemeOverride.swift */; };
+		7B0000050000000000000003 /* AppThemeOverride.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0050000000000000001 /* AppThemeOverride.swift */; };
+		7B0000060000000000000001 /* KeyboardThemeIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0060000000000000001 /* KeyboardThemeIntents.swift */; };
+		7B0000060000000000000002 /* KeyboardThemeIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B00F0060000000000000001 /* KeyboardThemeIntents.swift */; };
 		FB9EAE8BE864E55041407BAB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 575DA5DC1870B0FDFE9A8107 /* PrivacyInfo.xcprivacy */; };
+		AACC00110022003300440002 /* ProAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300440001 /* ProAccess.swift */; };
+		AACC00110022003300550002 /* ContactEmails.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300550001 /* ContactEmails.swift */; };
+		AACC00110022003300440003 /* ProAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300440001 /* ProAccess.swift */; };
+		AACC00110022003300550003 /* ContactEmails.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300550001 /* ContactEmails.swift */; };
+		AACC00110022003300440004 /* ProAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300440001 /* ProAccess.swift */; };
+		AACC00110022003300550004 /* ContactEmails.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300550001 /* ContactEmails.swift */; };
+		AACC00110022003300440006 /* ProStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300440005 /* ProStore.swift */; };
+		AACC00110022003300440009 /* ProView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300440008 /* ProView.swift */; };
+		DACC00110022003300440002 /* DataCreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DACC00110022003300440001 /* DataCreditsView.swift */; };
+		DACC00110022003300440004 /* Licenses in Resources */ = {isa = PBXBuildFile; fileRef = DACC00110022003300440003 /* Licenses */; };
+		AACC00110022003300440012 /* MonkeyBoard.storekit in Resources */ = {isa = PBXBuildFile; fileRef = AACC00110022003300440010 /* MonkeyBoard.storekit */; };
+		C041A0F4B7D3631475C64134 /* LanguagePackManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 346775478A9CA2C18B04E562 /* LanguagePackManager.swift */; };
+		E190BA85396DE642C8F7367B /* LanguagePackManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 346775478A9CA2C18B04E562 /* LanguagePackManager.swift */; };
+		5D7882E3105656A8EA8E340B /* LanguagePackManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 346775478A9CA2C18B04E562 /* LanguagePackManager.swift */; };
+		7C1B83F0B49F067094ED89B2 /* Words_vi.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3F7FF569DCAF114D9B87B345 /* Words_vi.txt */; settings = {ASSET_TAGS = ("lang-vi", ); }; };
+		8BBF6730DE09D320BF353672 /* Words_vi.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3F7FF569DCAF114D9B87B345 /* Words_vi.txt */; };
+		2910C93DDEEDFF6688B39D77 /* ContextModel_vi.bin in Resources */ = {isa = PBXBuildFile; fileRef = AA3C652B210B6E549C7B7BD3 /* ContextModel_vi.bin */; settings = {ASSET_TAGS = ("lang-vi", ); }; };
+		E4A2A72BA37BA5A1BB08E901 /* ContextModel_vi.bin in Resources */ = {isa = PBXBuildFile; fileRef = AA3C652B210B6E549C7B7BD3 /* ContextModel_vi.bin */; };
+		2C24A57846774B5A4EBC95B4 /* Predictor_vi.bin in Resources */ = {isa = PBXBuildFile; fileRef = E86DD3F20BA187959304C348 /* Predictor_vi.bin */; settings = {ASSET_TAGS = ("lang-vi", ); }; };
+		C29B6605B2ED66BA54E7B49B /* Predictor_vi.bin in Resources */ = {isa = PBXBuildFile; fileRef = E86DD3F20BA187959304C348 /* Predictor_vi.bin */; };
+		A1003CA266FDF653F0C4F784 /* SwipeModel_vi.bin in Resources */ = {isa = PBXBuildFile; fileRef = 00083FC9E60101BF0B81F1C2 /* SwipeModel_vi.bin */; settings = {ASSET_TAGS = ("lang-vi", ); }; };
+		A9D048581B2A3180675E8D46 /* SwipeModel_vi.bin in Resources */ = {isa = PBXBuildFile; fileRef = 00083FC9E60101BF0B81F1C2 /* SwipeModel_vi.bin */; };
+		70C6441E0BE8F9267972E6C1 /* Emoji_vi.txt in Resources */ = {isa = PBXBuildFile; fileRef = D57E60A9C5598B6B982ECB0C /* Emoji_vi.txt */; settings = {ASSET_TAGS = ("lang-vi", ); }; };
+		D5F17B474033EFCE469AF045 /* Emoji_vi.txt in Resources */ = {isa = PBXBuildFile; fileRef = D57E60A9C5598B6B982ECB0C /* Emoji_vi.txt */; };
+		23B8E94FA10145B1B12DB059 /* Words_nl.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0FFBD387D31214711FF99212 /* Words_nl.txt */; settings = {ASSET_TAGS = ("lang-nl", ); }; };
+		F6FB6DB8CEB20285029E349C /* Words_nl.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0FFBD387D31214711FF99212 /* Words_nl.txt */; };
+		C2ECDD767576DB1B4B7DC112 /* ContextModel_nl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 9C63272314D12BCDA8C4BFDF /* ContextModel_nl.bin */; settings = {ASSET_TAGS = ("lang-nl", ); }; };
+		FF4A74F09BCE116543D8A493 /* ContextModel_nl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 9C63272314D12BCDA8C4BFDF /* ContextModel_nl.bin */; };
+		BE924FC365D1518B9842577E /* Predictor_nl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 3770D5FE30563C820803F350 /* Predictor_nl.bin */; settings = {ASSET_TAGS = ("lang-nl", ); }; };
+		BB1F892D0DF0A813E3118DE5 /* Predictor_nl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 3770D5FE30563C820803F350 /* Predictor_nl.bin */; };
+		6AED8246BEE797686D8F36AF /* SwipeModel_nl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 8EFEE79BA322F3BD58C15CD4 /* SwipeModel_nl.bin */; settings = {ASSET_TAGS = ("lang-nl", ); }; };
+		0222C08234E38FA148C4F8F3 /* SwipeModel_nl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 8EFEE79BA322F3BD58C15CD4 /* SwipeModel_nl.bin */; };
+		2BD10AD4955AFCF3A2CCA3FB /* Emoji_nl.txt in Resources */ = {isa = PBXBuildFile; fileRef = 09F40C55DD38F4B69505D443 /* Emoji_nl.txt */; settings = {ASSET_TAGS = ("lang-nl", ); }; };
+		25C898A7C7FC4159874EE865 /* Emoji_nl.txt in Resources */ = {isa = PBXBuildFile; fileRef = 09F40C55DD38F4B69505D443 /* Emoji_nl.txt */; };
+		8014017410ACFFA6395A044D /* Words_pl.txt in Resources */ = {isa = PBXBuildFile; fileRef = 96F51584FA26EF320AE22741 /* Words_pl.txt */; settings = {ASSET_TAGS = ("lang-pl", ); }; };
+		A3B3A09EE4346E51D0B08C0F /* Words_pl.txt in Resources */ = {isa = PBXBuildFile; fileRef = 96F51584FA26EF320AE22741 /* Words_pl.txt */; };
+		AA6762C24F795D7BFBA5731D /* ContextModel_pl.bin in Resources */ = {isa = PBXBuildFile; fileRef = B79201A561D59FD268A76555 /* ContextModel_pl.bin */; settings = {ASSET_TAGS = ("lang-pl", ); }; };
+		7AC8040F7F8CA9B07D58445F /* ContextModel_pl.bin in Resources */ = {isa = PBXBuildFile; fileRef = B79201A561D59FD268A76555 /* ContextModel_pl.bin */; };
+		3D0C1E3F849652049FFE3DC3 /* Predictor_pl.bin in Resources */ = {isa = PBXBuildFile; fileRef = FEECCAED1A223A04FEE4E669 /* Predictor_pl.bin */; settings = {ASSET_TAGS = ("lang-pl", ); }; };
+		F8AF294B84F4BBACE8A8B1EE /* Predictor_pl.bin in Resources */ = {isa = PBXBuildFile; fileRef = FEECCAED1A223A04FEE4E669 /* Predictor_pl.bin */; };
+		78F2C3FC828623837661222D /* SwipeModel_pl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 5DC0CF2349A4994A01CD20F3 /* SwipeModel_pl.bin */; settings = {ASSET_TAGS = ("lang-pl", ); }; };
+		182A1CD78F87061246271F6B /* SwipeModel_pl.bin in Resources */ = {isa = PBXBuildFile; fileRef = 5DC0CF2349A4994A01CD20F3 /* SwipeModel_pl.bin */; };
+		0FEBA85F05FEBE002711F5A4 /* Emoji_pl.txt in Resources */ = {isa = PBXBuildFile; fileRef = A4508F7F58754F93C42242D7 /* Emoji_pl.txt */; settings = {ASSET_TAGS = ("lang-pl", ); }; };
+		5E0EB66D089AE6ADB5F3493E /* Emoji_pl.txt in Resources */ = {isa = PBXBuildFile; fileRef = A4508F7F58754F93C42242D7 /* Emoji_pl.txt */; };
+		8795C0A9A51151889FA562CA /* Words_fa.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0E6C4F4FCD4141FDB91F3BE9 /* Words_fa.txt */; settings = {ASSET_TAGS = ("lang-fa", ); }; };
+		9A7C48E4B3A313BB567D7F97 /* Words_fa.txt in Resources */ = {isa = PBXBuildFile; fileRef = 0E6C4F4FCD4141FDB91F3BE9 /* Words_fa.txt */; };
+		C8CC612A68CEA7502E950F71 /* ContextModel_fa.bin in Resources */ = {isa = PBXBuildFile; fileRef = 25AD76B496A245B9305D592A /* ContextModel_fa.bin */; settings = {ASSET_TAGS = ("lang-fa", ); }; };
+		F9A291980CE570A26CA0EC9A /* ContextModel_fa.bin in Resources */ = {isa = PBXBuildFile; fileRef = 25AD76B496A245B9305D592A /* ContextModel_fa.bin */; };
+		0F9AE9F82600D088D7002C88 /* Predictor_fa.bin in Resources */ = {isa = PBXBuildFile; fileRef = AD1ECE09E704B3A3A7A848A2 /* Predictor_fa.bin */; settings = {ASSET_TAGS = ("lang-fa", ); }; };
+		8B07AD63349F09981E53A73B /* Predictor_fa.bin in Resources */ = {isa = PBXBuildFile; fileRef = AD1ECE09E704B3A3A7A848A2 /* Predictor_fa.bin */; };
+		E60F50A0153D17324545F291 /* SwipeModel_fa.bin in Resources */ = {isa = PBXBuildFile; fileRef = FEA0A564F099B17C51DFC77F /* SwipeModel_fa.bin */; settings = {ASSET_TAGS = ("lang-fa", ); }; };
+		458CC0AC417FC77C0E54E53C /* SwipeModel_fa.bin in Resources */ = {isa = PBXBuildFile; fileRef = FEA0A564F099B17C51DFC77F /* SwipeModel_fa.bin */; };
+		685936D80255AEA1A4D8D101 /* Emoji_fa.txt in Resources */ = {isa = PBXBuildFile; fileRef = 31B2E1562F140151287C0A35 /* Emoji_fa.txt */; settings = {ASSET_TAGS = ("lang-fa", ); }; };
+		0E6398024ACA8F6F02932530 /* Emoji_fa.txt in Resources */ = {isa = PBXBuildFile; fileRef = 31B2E1562F140151287C0A35 /* Emoji_fa.txt */; };
+		1A94603F4C38455009812DE1 /* Words_uk.txt in Resources */ = {isa = PBXBuildFile; fileRef = 87825C35763D3ACC452E3A47 /* Words_uk.txt */; settings = {ASSET_TAGS = ("lang-uk", ); }; };
+		97A4BC488F09798157DA5605 /* Words_uk.txt in Resources */ = {isa = PBXBuildFile; fileRef = 87825C35763D3ACC452E3A47 /* Words_uk.txt */; };
+		C5EE1E56FC11777178E50FF6 /* ContextModel_uk.bin in Resources */ = {isa = PBXBuildFile; fileRef = 319370E0615A8CD6BD125A34 /* ContextModel_uk.bin */; settings = {ASSET_TAGS = ("lang-uk", ); }; };
+		A02233924574B22CE20FD8EF /* ContextModel_uk.bin in Resources */ = {isa = PBXBuildFile; fileRef = 319370E0615A8CD6BD125A34 /* ContextModel_uk.bin */; };
+		0218A8B1B312A92AC0AF37DF /* Predictor_uk.bin in Resources */ = {isa = PBXBuildFile; fileRef = 35B557056FEA2A7C17FCC276 /* Predictor_uk.bin */; settings = {ASSET_TAGS = ("lang-uk", ); }; };
+		F5623E0772F28ED91D592865 /* Predictor_uk.bin in Resources */ = {isa = PBXBuildFile; fileRef = 35B557056FEA2A7C17FCC276 /* Predictor_uk.bin */; };
+		F462C82BA1D6590ACA889515 /* SwipeModel_uk.bin in Resources */ = {isa = PBXBuildFile; fileRef = B1F1B377AC2B7557D593B712 /* SwipeModel_uk.bin */; settings = {ASSET_TAGS = ("lang-uk", ); }; };
+		EEBDA403B4EF82A9F9DB39C3 /* SwipeModel_uk.bin in Resources */ = {isa = PBXBuildFile; fileRef = B1F1B377AC2B7557D593B712 /* SwipeModel_uk.bin */; };
+		1D3C700CD722B056A9C8CD21 /* Emoji_uk.txt in Resources */ = {isa = PBXBuildFile; fileRef = 21A819742FD64EC7FD0403C4 /* Emoji_uk.txt */; settings = {ASSET_TAGS = ("lang-uk", ); }; };
+		53E5670850020605274B71D6 /* Emoji_uk.txt in Resources */ = {isa = PBXBuildFile; fileRef = 21A819742FD64EC7FD0403C4 /* Emoji_uk.txt */; };
+		7D758EA3219A7BABDED38688 /* Words_sv.txt in Resources */ = {isa = PBXBuildFile; fileRef = E200B362EB2A33D3683CDC1B /* Words_sv.txt */; settings = {ASSET_TAGS = ("lang-sv", ); }; };
+		1EF2E5B3729EDF84CFAC16F1 /* Words_sv.txt in Resources */ = {isa = PBXBuildFile; fileRef = E200B362EB2A33D3683CDC1B /* Words_sv.txt */; };
+		EEF75EFCBE9ABE31037A18B4 /* ContextModel_sv.bin in Resources */ = {isa = PBXBuildFile; fileRef = 63ECB46A373F37AE157CBE60 /* ContextModel_sv.bin */; settings = {ASSET_TAGS = ("lang-sv", ); }; };
+		C580C885F7DF5F1C419F454A /* ContextModel_sv.bin in Resources */ = {isa = PBXBuildFile; fileRef = 63ECB46A373F37AE157CBE60 /* ContextModel_sv.bin */; };
+		A56F87296AC11200D8A8AED7 /* Predictor_sv.bin in Resources */ = {isa = PBXBuildFile; fileRef = E7B2EDB0D1477A04A26C378C /* Predictor_sv.bin */; settings = {ASSET_TAGS = ("lang-sv", ); }; };
+		99393F0D3D21611A6EA8D494 /* Predictor_sv.bin in Resources */ = {isa = PBXBuildFile; fileRef = E7B2EDB0D1477A04A26C378C /* Predictor_sv.bin */; };
+		BB8614E65BC2C945A6A313BC /* SwipeModel_sv.bin in Resources */ = {isa = PBXBuildFile; fileRef = 00DC8A00D699710CCB22DDEC /* SwipeModel_sv.bin */; settings = {ASSET_TAGS = ("lang-sv", ); }; };
+		A0910871A88C45FF478549D2 /* SwipeModel_sv.bin in Resources */ = {isa = PBXBuildFile; fileRef = 00DC8A00D699710CCB22DDEC /* SwipeModel_sv.bin */; };
+		5F215DC584B7271BAA0245F2 /* Emoji_sv.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5F270D59089C8A7FC34C355F /* Emoji_sv.txt */; settings = {ASSET_TAGS = ("lang-sv", ); }; };
+		4BED27BED10E40D603EE48EC /* Emoji_sv.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5F270D59089C8A7FC34C355F /* Emoji_sv.txt */; };
+		6873B9D8B420C9D2E60CB832 /* Words_he.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8B708E70FF312C586E8D98A8 /* Words_he.txt */; settings = {ASSET_TAGS = ("lang-he", ); }; };
+		1AE3EA0026671951456DF9BC /* Words_he.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8B708E70FF312C586E8D98A8 /* Words_he.txt */; };
+		F9F9577AFF0E8142B0C8A4AC /* ContextModel_he.bin in Resources */ = {isa = PBXBuildFile; fileRef = B0A38AD083693284BBC6375A /* ContextModel_he.bin */; settings = {ASSET_TAGS = ("lang-he", ); }; };
+		3B8E13F960FCF9C05AAD40FD /* ContextModel_he.bin in Resources */ = {isa = PBXBuildFile; fileRef = B0A38AD083693284BBC6375A /* ContextModel_he.bin */; };
+		C6111A782173121F0BF5FED6 /* Predictor_he.bin in Resources */ = {isa = PBXBuildFile; fileRef = D31E7E48F5385BA34A9E4DBB /* Predictor_he.bin */; settings = {ASSET_TAGS = ("lang-he", ); }; };
+		6A8CC1561F713388C6C6C270 /* Predictor_he.bin in Resources */ = {isa = PBXBuildFile; fileRef = D31E7E48F5385BA34A9E4DBB /* Predictor_he.bin */; };
+		1F469AFE1DDDB94C39CA18D6 /* SwipeModel_he.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1DC4FB6ADD866F81B9FDB12E /* SwipeModel_he.bin */; settings = {ASSET_TAGS = ("lang-he", ); }; };
+		E82734B2E1A8ECED65A42CF8 /* SwipeModel_he.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1DC4FB6ADD866F81B9FDB12E /* SwipeModel_he.bin */; };
+		441FDA444DC17DDCFBB8A458 /* Emoji_he.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1C1F9EB6C7B39380C9370A0 /* Emoji_he.txt */; settings = {ASSET_TAGS = ("lang-he", ); }; };
+		D3DD3E5CAA029BF4D112C694 /* Emoji_he.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1C1F9EB6C7B39380C9370A0 /* Emoji_he.txt */; };
+		41E4F4B64A53AC163E4C7CF7 /* Words_el.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2729C6EADF5D3931B3C8EB18 /* Words_el.txt */; settings = {ASSET_TAGS = ("lang-el", ); }; };
+		DB2C05D209E92D06CB78CC17 /* Words_el.txt in Resources */ = {isa = PBXBuildFile; fileRef = 2729C6EADF5D3931B3C8EB18 /* Words_el.txt */; };
+		1C3F75DCD1BAAD7EA8918C03 /* ContextModel_el.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1E4E12D12FA8487EFA746476 /* ContextModel_el.bin */; settings = {ASSET_TAGS = ("lang-el", ); }; };
+		3243969B168D7B2A3916F4BD /* ContextModel_el.bin in Resources */ = {isa = PBXBuildFile; fileRef = 1E4E12D12FA8487EFA746476 /* ContextModel_el.bin */; };
+		E77569F46286E8A8A7A274B7 /* Predictor_el.bin in Resources */ = {isa = PBXBuildFile; fileRef = 8E838292AB3699AB2AD56DAE /* Predictor_el.bin */; settings = {ASSET_TAGS = ("lang-el", ); }; };
+		A26D41F7728BD1AA84A3DD37 /* Predictor_el.bin in Resources */ = {isa = PBXBuildFile; fileRef = 8E838292AB3699AB2AD56DAE /* Predictor_el.bin */; };
+		1989956E89E2E73EEE28BAD7 /* SwipeModel_el.bin in Resources */ = {isa = PBXBuildFile; fileRef = BA05128223DC135022E9BA01 /* SwipeModel_el.bin */; settings = {ASSET_TAGS = ("lang-el", ); }; };
+		CA5A8838E2E297F17FB46682 /* SwipeModel_el.bin in Resources */ = {isa = PBXBuildFile; fileRef = BA05128223DC135022E9BA01 /* SwipeModel_el.bin */; };
+		042D915B0E1272C25BD359D6 /* Emoji_el.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3ACF2EF00A4287A8174C2196 /* Emoji_el.txt */; settings = {ASSET_TAGS = ("lang-el", ); }; };
+		70CF8C4D3386535204BA9342 /* Emoji_el.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3ACF2EF00A4287A8174C2196 /* Emoji_el.txt */; };
+		B5AE21F1C50340FE1E0BAA3F /* Words_cs.txt in Resources */ = {isa = PBXBuildFile; fileRef = FBD4648951B5B724205FBACB /* Words_cs.txt */; settings = {ASSET_TAGS = ("lang-cs", ); }; };
+		B0342D3B37588A385DE98D1B /* Words_cs.txt in Resources */ = {isa = PBXBuildFile; fileRef = FBD4648951B5B724205FBACB /* Words_cs.txt */; };
+		C263D955D982B2559A8B8811 /* ContextModel_cs.bin in Resources */ = {isa = PBXBuildFile; fileRef = 90475B5BC7B9D076E9324BEB /* ContextModel_cs.bin */; settings = {ASSET_TAGS = ("lang-cs", ); }; };
+		64C5110C0D32E2EF17133AD4 /* ContextModel_cs.bin in Resources */ = {isa = PBXBuildFile; fileRef = 90475B5BC7B9D076E9324BEB /* ContextModel_cs.bin */; };
+		8F7DEFA1C00782792894BB2F /* Predictor_cs.bin in Resources */ = {isa = PBXBuildFile; fileRef = 44E7391A512C0BE29A9B43C8 /* Predictor_cs.bin */; settings = {ASSET_TAGS = ("lang-cs", ); }; };
+		7B050FE2D11569F236792696 /* Predictor_cs.bin in Resources */ = {isa = PBXBuildFile; fileRef = 44E7391A512C0BE29A9B43C8 /* Predictor_cs.bin */; };
+		4344B86347B608BF5A099628 /* SwipeModel_cs.bin in Resources */ = {isa = PBXBuildFile; fileRef = AF1453CC20E2E9FCA1F48ECF /* SwipeModel_cs.bin */; settings = {ASSET_TAGS = ("lang-cs", ); }; };
+		293B37E35973BE8535392812 /* SwipeModel_cs.bin in Resources */ = {isa = PBXBuildFile; fileRef = AF1453CC20E2E9FCA1F48ECF /* SwipeModel_cs.bin */; };
+		D06FF77D88078F259C46D2A4 /* Emoji_cs.txt in Resources */ = {isa = PBXBuildFile; fileRef = C99EE5D0D94924B104BE9FBF /* Emoji_cs.txt */; settings = {ASSET_TAGS = ("lang-cs", ); }; };
+		9F10FAD14861B3EFF4F5BEEC /* Emoji_cs.txt in Resources */ = {isa = PBXBuildFile; fileRef = C99EE5D0D94924B104BE9FBF /* Emoji_cs.txt */; };
+		3B13E169FA98B7FF46F7F7DC /* Words_ro.txt in Resources */ = {isa = PBXBuildFile; fileRef = DBD1C924122A4E2D5C3512D0 /* Words_ro.txt */; settings = {ASSET_TAGS = ("lang-ro", ); }; };
+		6CF83C62B898FBD4C45034E9 /* Words_ro.txt in Resources */ = {isa = PBXBuildFile; fileRef = DBD1C924122A4E2D5C3512D0 /* Words_ro.txt */; };
+		1D706CD59B747B8211DD9D83 /* ContextModel_ro.bin in Resources */ = {isa = PBXBuildFile; fileRef = 6CE41AFDAB48476EE3EE5759 /* ContextModel_ro.bin */; settings = {ASSET_TAGS = ("lang-ro", ); }; };
+		12B502548A8C8819022CDDF5 /* ContextModel_ro.bin in Resources */ = {isa = PBXBuildFile; fileRef = 6CE41AFDAB48476EE3EE5759 /* ContextModel_ro.bin */; };
+		B06843306CF858228BB93913 /* Predictor_ro.bin in Resources */ = {isa = PBXBuildFile; fileRef = 6EAE8E131EC77CC32F7B4ACD /* Predictor_ro.bin */; settings = {ASSET_TAGS = ("lang-ro", ); }; };
+		977F4038B6D88E51C95D7942 /* Predictor_ro.bin in Resources */ = {isa = PBXBuildFile; fileRef = 6EAE8E131EC77CC32F7B4ACD /* Predictor_ro.bin */; };
+		F4E61E4FEED335F1E3AC1D23 /* SwipeModel_ro.bin in Resources */ = {isa = PBXBuildFile; fileRef = D00C8C34FAF641D3751BE64C /* SwipeModel_ro.bin */; settings = {ASSET_TAGS = ("lang-ro", ); }; };
+		4E03A13CF352290101B8AC9B /* SwipeModel_ro.bin in Resources */ = {isa = PBXBuildFile; fileRef = D00C8C34FAF641D3751BE64C /* SwipeModel_ro.bin */; };
+		E3C6ADEC314CF49FD4A9A9D5 /* Emoji_ro.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3DF42594FE21ED165F3A8EFC /* Emoji_ro.txt */; settings = {ASSET_TAGS = ("lang-ro", ); }; };
+		AFD04EDD7451FC48C01874D1 /* Emoji_ro.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3DF42594FE21ED165F3A8EFC /* Emoji_ro.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -154,22 +395,76 @@
 		90D5BA610510ADA399E49F5A /* MonkeyBoardApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MonkeyBoardApp.swift; sourceTree = "<group>"; };
 		92863047F040D5CF0A8090AB /* KeyboardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardView.swift; sourceTree = "<group>"; };
 		9E60C584746191DB059DC540 /* KeyboardUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KeyboardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5C4EE75A0011002200330002 /* StoreScreenshots.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StoreScreenshots.swift; sourceTree = "<group>"; };
 		A0BBA8E7B35D544FADF7521F /* KeyboardUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardUITests.swift; sourceTree = "<group>"; };
 		B831D30B779A9105E97B106B /* MonkeyBoard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MonkeyBoard.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B9942B123D5BCEB8C396785D /* English.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = English.txt; sourceTree = "<group>"; };
 		C07EF0010000000000000001 /* ContextModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ContextModel.swift; sourceTree = "<group>"; };
 		E92AF0010000000000000001 /* EnglishPredictor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EnglishPredictor.swift; sourceTree = "<group>"; };
+		E92BF0010000000000000001 /* SwipeModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SwipeModel.swift; sourceTree = "<group>"; };
 		E001F0010000000000000001 /* EmojiCatalog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EmojiCatalog.swift; sourceTree = "<group>"; };
 		E001F0020000000000000001 /* EmojiPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EmojiPanel.swift; sourceTree = "<group>"; };
 		E001F0030000000000000001 /* ClipboardHistory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipboardHistory.swift; sourceTree = "<group>"; };
 		E001F0040000000000000001 /* ClipboardPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipboardPanel.swift; sourceTree = "<group>"; };
 		C07EF0020000000000000001 /* ContextModel.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel.bin; sourceTree = "<group>"; };
 		E92AF0020000000000000001 /* EnglishPredictor.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = EnglishPredictor.bin; sourceTree = "<group>"; };
+		E92BF0020000000000000001 /* SwipeModel.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel.bin; sourceTree = "<group>"; };
 		E001F0050000000000000001 /* Emoji.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji.txt; sourceTree = "<group>"; };
+		167A937C312E479636FF941D /* KeyboardLanguage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardLanguage.swift; sourceTree = "<group>"; };
+		3C2C8727CE95508B93E7EBCC /* Misspellings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Misspellings.swift; sourceTree = "<group>"; };
+		BC73DEF5D8D43CA2A2C1279A /* MultilingualCompletions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MultilingualCompletions.swift; sourceTree = "<group>"; };
+		2338CB5148F5D2AB660FA0BC /* LanguageSwitcherPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LanguageSwitcherPanel.swift; sourceTree = "<group>"; };
+		B64A692B3125C50B79E95D79 /* Words_es.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_es.txt; sourceTree = "<group>"; };
+		EEF394AE1EBD9B8FE6247AFB /* ContextModel_es.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_es.bin; sourceTree = "<group>"; };
+		58EE0ADEAABB3ECA69102FE9 /* Predictor_es.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_es.bin; sourceTree = "<group>"; };
+		004E97CB0B9A8D8DD87ED0BE /* SwipeModel_es.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_es.bin; sourceTree = "<group>"; };
+		9D0310B13120698C78E9BC66 /* Emoji_es.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_es.txt; sourceTree = "<group>"; };
+		236D4ABB77C23F576C7D370E /* Words_fr.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_fr.txt; sourceTree = "<group>"; };
+		43D880895AF05FB06B742867 /* ContextModel_fr.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_fr.bin; sourceTree = "<group>"; };
+		1B348B0F506D8FB7D9C6D22A /* Predictor_fr.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_fr.bin; sourceTree = "<group>"; };
+		3A4B2705684ECC1B47F7A054 /* SwipeModel_fr.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_fr.bin; sourceTree = "<group>"; };
+		BF98A3D9510D5BD358EDA124 /* Emoji_fr.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_fr.txt; sourceTree = "<group>"; };
+		2EF20E7427191BB936074AA5 /* Words_de.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_de.txt; sourceTree = "<group>"; };
+		9CC2072A82A35EC35F44EB8A /* ContextModel_de.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_de.bin; sourceTree = "<group>"; };
+		69451C9D1EA7A78F0AAFA61C /* Predictor_de.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_de.bin; sourceTree = "<group>"; };
+		223668134195B1B1D652B7A1 /* SwipeModel_de.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_de.bin; sourceTree = "<group>"; };
+		82D2C5856C2D601082A7D35F /* Emoji_de.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_de.txt; sourceTree = "<group>"; };
+		99A821383F07F8874CE0DDBD /* Words_pt.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_pt.txt; sourceTree = "<group>"; };
+		C65F6DD0F9D25283906E94FC /* ContextModel_pt.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_pt.bin; sourceTree = "<group>"; };
+		F40FDFA5F5EABEAFB909B599 /* Predictor_pt.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_pt.bin; sourceTree = "<group>"; };
+		A32EB3CFE659731F6BC48C25 /* SwipeModel_pt.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_pt.bin; sourceTree = "<group>"; };
+		5089ACF67206BD9E0F7F5639 /* Emoji_pt.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_pt.txt; sourceTree = "<group>"; };
+		937381DA2BD8D1DF9A16B6CD /* Words_it.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_it.txt; sourceTree = "<group>"; };
+		4822D301CA33EB9DCD37751B /* ContextModel_it.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_it.bin; sourceTree = "<group>"; };
+		9C179DDD7B8EA4ECF6CD0E75 /* Predictor_it.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_it.bin; sourceTree = "<group>"; };
+		0493A461CF35FEE48C434B09 /* SwipeModel_it.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_it.bin; sourceTree = "<group>"; };
+		5B0686C594FF0BD0BFC84409 /* Emoji_it.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_it.txt; sourceTree = "<group>"; };
+		F4BE69180C541A36DE418E14 /* Words_ru.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_ru.txt; sourceTree = "<group>"; };
+		E4D295F5C4124497B2FE61E3 /* ContextModel_ru.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_ru.bin; sourceTree = "<group>"; };
+		4D2336AB64F71ED25C6A2347 /* Predictor_ru.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_ru.bin; sourceTree = "<group>"; };
+		2D03FBAB794838A1A865B2BD /* SwipeModel_ru.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_ru.bin; sourceTree = "<group>"; };
+		5E87DED8D80C4A2C86A1494E /* Emoji_ru.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_ru.txt; sourceTree = "<group>"; };
+		F6BF2C1D7FD5BA1F57B49586 /* Words_ar.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_ar.txt; sourceTree = "<group>"; };
+		E93BC15FFD0A8B13603D9369 /* ContextModel_ar.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_ar.bin; sourceTree = "<group>"; };
+		80A1F485E7F9AD2C614C7E83 /* Predictor_ar.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_ar.bin; sourceTree = "<group>"; };
+		0334ECFB1BA86DD53899AACA /* SwipeModel_ar.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_ar.bin; sourceTree = "<group>"; };
+		A89041EF46B013B5D657CC62 /* Emoji_ar.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_ar.txt; sourceTree = "<group>"; };
+		985511F768B37FFDB00F9D48 /* Words_tr.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_tr.txt; sourceTree = "<group>"; };
+		07BC5E25551DD1F399FB6EEB /* ContextModel_tr.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_tr.bin; sourceTree = "<group>"; };
+		838153145F86C04A83E418F9 /* Predictor_tr.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_tr.bin; sourceTree = "<group>"; };
+		80AC1EA5577B2E33BDBF738D /* SwipeModel_tr.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_tr.bin; sourceTree = "<group>"; };
+		093BF4C675957FAC508BEFC9 /* Emoji_tr.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_tr.txt; sourceTree = "<group>"; };
+		39F5E06C1F2BDA9F93F76119 /* Words_id.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_id.txt; sourceTree = "<group>"; };
+		0A3B36A6317FA1B1132CFC1A /* ContextModel_id.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_id.bin; sourceTree = "<group>"; };
+		F965F4AA2F952C0521CE5C8C /* Predictor_id.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_id.bin; sourceTree = "<group>"; };
+		061FE8729F07AC958CDC2B8E /* SwipeModel_id.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_id.bin; sourceTree = "<group>"; };
+		426D54A5BCD998583784F175 /* Emoji_id.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_id.txt; sourceTree = "<group>"; };
 		BB9C49C9B567E8ED0F787E5D /* KeyboardTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KeyboardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BCE3395D6E721B5C74CA078A /* KeyboardSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardSettings.swift; sourceTree = "<group>"; };
 		40A1B2C3D4E5F60718293A00 /* UserDictionary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UserDictionary.swift; sourceTree = "<group>"; };
+		40A1B2C3D4E5F60718293B00 /* PhraseLearning.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhraseLearning.swift; sourceTree = "<group>"; };
 		CFF45281CAE6ED14B450C3A9 /* KeyboardTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardTests.swift; sourceTree = "<group>"; };
+		DF8642589CBB8AC231744D6E /* MultilingualKeyboardTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MultilingualKeyboardTests.swift; sourceTree = "<group>"; };
 		D377B68DC24BB871CFADFC07 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		E227CD36753A2D9438472498 /* KeyButton.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyButton.swift; sourceTree = "<group>"; };
 		F31206BC8659F1581951EF1E /* TypingState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TypingState.swift; sourceTree = "<group>"; };
@@ -182,8 +477,72 @@
 		D1C7F0030000000000000001 /* DictationController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DictationController.swift; sourceTree = "<group>"; };
 		D1C7F00B0000000000000001 /* KeyboardMicrophone.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardMicrophone.swift; sourceTree = "<group>"; };
 		D1C7F0040000000000000001 /* DictationPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DictationPanel.swift; sourceTree = "<group>"; };
+		7B00F0010000000000000001 /* KeyboardTheme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardTheme.swift; sourceTree = "<group>"; };
+		7B00F0020000000000000001 /* ThemeStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ThemeStore.swift; sourceTree = "<group>"; };
+		7B00F0030000000000000001 /* ItermColorSchemeService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ItermColorSchemeService.swift; sourceTree = "<group>"; };
+		7B00F0040000000000000001 /* ThemeBrowserView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ThemeBrowserView.swift; sourceTree = "<group>"; };
+		7B00F0050000000000000001 /* AppThemeOverride.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppThemeOverride.swift; sourceTree = "<group>"; };
+		7B00F0060000000000000001 /* KeyboardThemeIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardThemeIntents.swift; sourceTree = "<group>"; };
 		D1C7F0050000000000000001 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F5F2E67FC97BE37420CDF040 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AACC00110022003300440001 /* ProAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProAccess.swift; sourceTree = "<group>"; };
+		AACC00110022003300550001 /* ContactEmails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactEmails.swift; sourceTree = "<group>"; };
+		AACC00110022003300440005 /* ProStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProStore.swift; sourceTree = "<group>"; };
+		AACC00110022003300440008 /* ProView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProView.swift; sourceTree = "<group>"; };
+		DACC00110022003300440001 /* DataCreditsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataCreditsView.swift; sourceTree = "<group>"; };
+		DACC00110022003300440003 /* Licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Licenses; sourceTree = "<group>"; };
+		AACC00110022003300440010 /* MonkeyBoard.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = MonkeyBoard.storekit; sourceTree = "<group>"; };
+		346775478A9CA2C18B04E562 /* LanguagePackManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LanguagePackManager.swift; sourceTree = "<group>"; };
+		3F7FF569DCAF114D9B87B345 /* Words_vi.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_vi.txt; sourceTree = "<group>"; };
+		AA3C652B210B6E549C7B7BD3 /* ContextModel_vi.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_vi.bin; sourceTree = "<group>"; };
+		E86DD3F20BA187959304C348 /* Predictor_vi.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_vi.bin; sourceTree = "<group>"; };
+		00083FC9E60101BF0B81F1C2 /* SwipeModel_vi.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_vi.bin; sourceTree = "<group>"; };
+		D57E60A9C5598B6B982ECB0C /* Emoji_vi.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_vi.txt; sourceTree = "<group>"; };
+		0FFBD387D31214711FF99212 /* Words_nl.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_nl.txt; sourceTree = "<group>"; };
+		9C63272314D12BCDA8C4BFDF /* ContextModel_nl.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_nl.bin; sourceTree = "<group>"; };
+		3770D5FE30563C820803F350 /* Predictor_nl.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_nl.bin; sourceTree = "<group>"; };
+		8EFEE79BA322F3BD58C15CD4 /* SwipeModel_nl.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_nl.bin; sourceTree = "<group>"; };
+		09F40C55DD38F4B69505D443 /* Emoji_nl.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_nl.txt; sourceTree = "<group>"; };
+		96F51584FA26EF320AE22741 /* Words_pl.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_pl.txt; sourceTree = "<group>"; };
+		B79201A561D59FD268A76555 /* ContextModel_pl.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_pl.bin; sourceTree = "<group>"; };
+		FEECCAED1A223A04FEE4E669 /* Predictor_pl.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_pl.bin; sourceTree = "<group>"; };
+		5DC0CF2349A4994A01CD20F3 /* SwipeModel_pl.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_pl.bin; sourceTree = "<group>"; };
+		A4508F7F58754F93C42242D7 /* Emoji_pl.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_pl.txt; sourceTree = "<group>"; };
+		0E6C4F4FCD4141FDB91F3BE9 /* Words_fa.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_fa.txt; sourceTree = "<group>"; };
+		25AD76B496A245B9305D592A /* ContextModel_fa.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_fa.bin; sourceTree = "<group>"; };
+		AD1ECE09E704B3A3A7A848A2 /* Predictor_fa.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_fa.bin; sourceTree = "<group>"; };
+		FEA0A564F099B17C51DFC77F /* SwipeModel_fa.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_fa.bin; sourceTree = "<group>"; };
+		31B2E1562F140151287C0A35 /* Emoji_fa.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_fa.txt; sourceTree = "<group>"; };
+		87825C35763D3ACC452E3A47 /* Words_uk.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_uk.txt; sourceTree = "<group>"; };
+		319370E0615A8CD6BD125A34 /* ContextModel_uk.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_uk.bin; sourceTree = "<group>"; };
+		35B557056FEA2A7C17FCC276 /* Predictor_uk.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_uk.bin; sourceTree = "<group>"; };
+		B1F1B377AC2B7557D593B712 /* SwipeModel_uk.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_uk.bin; sourceTree = "<group>"; };
+		21A819742FD64EC7FD0403C4 /* Emoji_uk.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_uk.txt; sourceTree = "<group>"; };
+		E200B362EB2A33D3683CDC1B /* Words_sv.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_sv.txt; sourceTree = "<group>"; };
+		63ECB46A373F37AE157CBE60 /* ContextModel_sv.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_sv.bin; sourceTree = "<group>"; };
+		E7B2EDB0D1477A04A26C378C /* Predictor_sv.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_sv.bin; sourceTree = "<group>"; };
+		00DC8A00D699710CCB22DDEC /* SwipeModel_sv.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_sv.bin; sourceTree = "<group>"; };
+		5F270D59089C8A7FC34C355F /* Emoji_sv.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_sv.txt; sourceTree = "<group>"; };
+		8B708E70FF312C586E8D98A8 /* Words_he.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_he.txt; sourceTree = "<group>"; };
+		B0A38AD083693284BBC6375A /* ContextModel_he.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_he.bin; sourceTree = "<group>"; };
+		D31E7E48F5385BA34A9E4DBB /* Predictor_he.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_he.bin; sourceTree = "<group>"; };
+		1DC4FB6ADD866F81B9FDB12E /* SwipeModel_he.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_he.bin; sourceTree = "<group>"; };
+		A1C1F9EB6C7B39380C9370A0 /* Emoji_he.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_he.txt; sourceTree = "<group>"; };
+		2729C6EADF5D3931B3C8EB18 /* Words_el.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_el.txt; sourceTree = "<group>"; };
+		1E4E12D12FA8487EFA746476 /* ContextModel_el.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_el.bin; sourceTree = "<group>"; };
+		8E838292AB3699AB2AD56DAE /* Predictor_el.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_el.bin; sourceTree = "<group>"; };
+		BA05128223DC135022E9BA01 /* SwipeModel_el.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_el.bin; sourceTree = "<group>"; };
+		3ACF2EF00A4287A8174C2196 /* Emoji_el.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_el.txt; sourceTree = "<group>"; };
+		FBD4648951B5B724205FBACB /* Words_cs.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_cs.txt; sourceTree = "<group>"; };
+		90475B5BC7B9D076E9324BEB /* ContextModel_cs.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_cs.bin; sourceTree = "<group>"; };
+		44E7391A512C0BE29A9B43C8 /* Predictor_cs.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_cs.bin; sourceTree = "<group>"; };
+		AF1453CC20E2E9FCA1F48ECF /* SwipeModel_cs.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_cs.bin; sourceTree = "<group>"; };
+		C99EE5D0D94924B104BE9FBF /* Emoji_cs.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_cs.txt; sourceTree = "<group>"; };
+		DBD1C924122A4E2D5C3512D0 /* Words_ro.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Words_ro.txt; sourceTree = "<group>"; };
+		6CE41AFDAB48476EE3EE5759 /* ContextModel_ro.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = ContextModel_ro.bin; sourceTree = "<group>"; };
+		6EAE8E131EC77CC32F7B4ACD /* Predictor_ro.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = Predictor_ro.bin; sourceTree = "<group>"; };
+		D00C8C34FAF641D3751BE64C /* SwipeModel_ro.bin */ = {isa = PBXFileReference; includeInIndex = 1; path = SwipeModel_ro.bin; sourceTree = "<group>"; };
+		3DF42594FE21ED165F3A8EFC /* Emoji_ro.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = Emoji_ro.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -249,16 +608,125 @@
 				B9942B123D5BCEB8C396785D /* English.txt */,
 				C07EF0010000000000000001 /* ContextModel.swift */,
 				E92AF0010000000000000001 /* EnglishPredictor.swift */,
+				E92BF0010000000000000001 /* SwipeModel.swift */,
 				E001F0010000000000000001 /* EmojiCatalog.swift */,
 				E001F0020000000000000001 /* EmojiPanel.swift */,
 				E001F0030000000000000001 /* ClipboardHistory.swift */,
 				E001F0040000000000000001 /* ClipboardPanel.swift */,
 				C07EF0020000000000000001 /* ContextModel.bin */,
 				E92AF0020000000000000001 /* EnglishPredictor.bin */,
+				E92BF0020000000000000001 /* SwipeModel.bin */,
 				E001F0050000000000000001 /* Emoji.txt */,
+				167A937C312E479636FF941D /* KeyboardLanguage.swift */,
+				3C2C8727CE95508B93E7EBCC /* Misspellings.swift */,
+				BC73DEF5D8D43CA2A2C1279A /* MultilingualCompletions.swift */,
+				2338CB5148F5D2AB660FA0BC /* LanguageSwitcherPanel.swift */,
+				346775478A9CA2C18B04E562 /* LanguagePackManager.swift */,
+				B64A692B3125C50B79E95D79 /* Words_es.txt */,
+				EEF394AE1EBD9B8FE6247AFB /* ContextModel_es.bin */,
+				58EE0ADEAABB3ECA69102FE9 /* Predictor_es.bin */,
+				004E97CB0B9A8D8DD87ED0BE /* SwipeModel_es.bin */,
+				9D0310B13120698C78E9BC66 /* Emoji_es.txt */,
+				236D4ABB77C23F576C7D370E /* Words_fr.txt */,
+				43D880895AF05FB06B742867 /* ContextModel_fr.bin */,
+				1B348B0F506D8FB7D9C6D22A /* Predictor_fr.bin */,
+				3A4B2705684ECC1B47F7A054 /* SwipeModel_fr.bin */,
+				BF98A3D9510D5BD358EDA124 /* Emoji_fr.txt */,
+				2EF20E7427191BB936074AA5 /* Words_de.txt */,
+				9CC2072A82A35EC35F44EB8A /* ContextModel_de.bin */,
+				69451C9D1EA7A78F0AAFA61C /* Predictor_de.bin */,
+				223668134195B1B1D652B7A1 /* SwipeModel_de.bin */,
+				82D2C5856C2D601082A7D35F /* Emoji_de.txt */,
+				99A821383F07F8874CE0DDBD /* Words_pt.txt */,
+				C65F6DD0F9D25283906E94FC /* ContextModel_pt.bin */,
+				F40FDFA5F5EABEAFB909B599 /* Predictor_pt.bin */,
+				A32EB3CFE659731F6BC48C25 /* SwipeModel_pt.bin */,
+				5089ACF67206BD9E0F7F5639 /* Emoji_pt.txt */,
+				937381DA2BD8D1DF9A16B6CD /* Words_it.txt */,
+				4822D301CA33EB9DCD37751B /* ContextModel_it.bin */,
+				9C179DDD7B8EA4ECF6CD0E75 /* Predictor_it.bin */,
+				0493A461CF35FEE48C434B09 /* SwipeModel_it.bin */,
+				5B0686C594FF0BD0BFC84409 /* Emoji_it.txt */,
+				F4BE69180C541A36DE418E14 /* Words_ru.txt */,
+				E4D295F5C4124497B2FE61E3 /* ContextModel_ru.bin */,
+				4D2336AB64F71ED25C6A2347 /* Predictor_ru.bin */,
+				2D03FBAB794838A1A865B2BD /* SwipeModel_ru.bin */,
+				5E87DED8D80C4A2C86A1494E /* Emoji_ru.txt */,
+				F6BF2C1D7FD5BA1F57B49586 /* Words_ar.txt */,
+				E93BC15FFD0A8B13603D9369 /* ContextModel_ar.bin */,
+				80A1F485E7F9AD2C614C7E83 /* Predictor_ar.bin */,
+				0334ECFB1BA86DD53899AACA /* SwipeModel_ar.bin */,
+				A89041EF46B013B5D657CC62 /* Emoji_ar.txt */,
+				985511F768B37FFDB00F9D48 /* Words_tr.txt */,
+				07BC5E25551DD1F399FB6EEB /* ContextModel_tr.bin */,
+				838153145F86C04A83E418F9 /* Predictor_tr.bin */,
+				80AC1EA5577B2E33BDBF738D /* SwipeModel_tr.bin */,
+				093BF4C675957FAC508BEFC9 /* Emoji_tr.txt */,
+				39F5E06C1F2BDA9F93F76119 /* Words_id.txt */,
+				0A3B36A6317FA1B1132CFC1A /* ContextModel_id.bin */,
+				F965F4AA2F952C0521CE5C8C /* Predictor_id.bin */,
+				061FE8729F07AC958CDC2B8E /* SwipeModel_id.bin */,
+				426D54A5BCD998583784F175 /* Emoji_id.txt */,
+				3F7FF569DCAF114D9B87B345 /* Words_vi.txt */,
+				AA3C652B210B6E549C7B7BD3 /* ContextModel_vi.bin */,
+				E86DD3F20BA187959304C348 /* Predictor_vi.bin */,
+				00083FC9E60101BF0B81F1C2 /* SwipeModel_vi.bin */,
+				D57E60A9C5598B6B982ECB0C /* Emoji_vi.txt */,
+				0FFBD387D31214711FF99212 /* Words_nl.txt */,
+				9C63272314D12BCDA8C4BFDF /* ContextModel_nl.bin */,
+				3770D5FE30563C820803F350 /* Predictor_nl.bin */,
+				8EFEE79BA322F3BD58C15CD4 /* SwipeModel_nl.bin */,
+				09F40C55DD38F4B69505D443 /* Emoji_nl.txt */,
+				96F51584FA26EF320AE22741 /* Words_pl.txt */,
+				B79201A561D59FD268A76555 /* ContextModel_pl.bin */,
+				FEECCAED1A223A04FEE4E669 /* Predictor_pl.bin */,
+				5DC0CF2349A4994A01CD20F3 /* SwipeModel_pl.bin */,
+				A4508F7F58754F93C42242D7 /* Emoji_pl.txt */,
+				0E6C4F4FCD4141FDB91F3BE9 /* Words_fa.txt */,
+				25AD76B496A245B9305D592A /* ContextModel_fa.bin */,
+				AD1ECE09E704B3A3A7A848A2 /* Predictor_fa.bin */,
+				FEA0A564F099B17C51DFC77F /* SwipeModel_fa.bin */,
+				31B2E1562F140151287C0A35 /* Emoji_fa.txt */,
+				87825C35763D3ACC452E3A47 /* Words_uk.txt */,
+				319370E0615A8CD6BD125A34 /* ContextModel_uk.bin */,
+				35B557056FEA2A7C17FCC276 /* Predictor_uk.bin */,
+				B1F1B377AC2B7557D593B712 /* SwipeModel_uk.bin */,
+				21A819742FD64EC7FD0403C4 /* Emoji_uk.txt */,
+				E200B362EB2A33D3683CDC1B /* Words_sv.txt */,
+				63ECB46A373F37AE157CBE60 /* ContextModel_sv.bin */,
+				E7B2EDB0D1477A04A26C378C /* Predictor_sv.bin */,
+				00DC8A00D699710CCB22DDEC /* SwipeModel_sv.bin */,
+				5F270D59089C8A7FC34C355F /* Emoji_sv.txt */,
+				8B708E70FF312C586E8D98A8 /* Words_he.txt */,
+				B0A38AD083693284BBC6375A /* ContextModel_he.bin */,
+				D31E7E48F5385BA34A9E4DBB /* Predictor_he.bin */,
+				1DC4FB6ADD866F81B9FDB12E /* SwipeModel_he.bin */,
+				A1C1F9EB6C7B39380C9370A0 /* Emoji_he.txt */,
+				2729C6EADF5D3931B3C8EB18 /* Words_el.txt */,
+				1E4E12D12FA8487EFA746476 /* ContextModel_el.bin */,
+				8E838292AB3699AB2AD56DAE /* Predictor_el.bin */,
+				BA05128223DC135022E9BA01 /* SwipeModel_el.bin */,
+				3ACF2EF00A4287A8174C2196 /* Emoji_el.txt */,
+				FBD4648951B5B724205FBACB /* Words_cs.txt */,
+				90475B5BC7B9D076E9324BEB /* ContextModel_cs.bin */,
+				44E7391A512C0BE29A9B43C8 /* Predictor_cs.bin */,
+				AF1453CC20E2E9FCA1F48ECF /* SwipeModel_cs.bin */,
+				C99EE5D0D94924B104BE9FBF /* Emoji_cs.txt */,
+				DBD1C924122A4E2D5C3512D0 /* Words_ro.txt */,
+				6CE41AFDAB48476EE3EE5759 /* ContextModel_ro.bin */,
+				6EAE8E131EC77CC32F7B4ACD /* Predictor_ro.bin */,
+				D00C8C34FAF641D3751BE64C /* SwipeModel_ro.bin */,
+				3DF42594FE21ED165F3A8EFC /* Emoji_ro.txt */,
 				50C12E6D32606AA9635AC1DE /* Words.md */,
 				BCE3395D6E721B5C74CA078A /* KeyboardSettings.swift */,
+				7B00F0010000000000000001 /* KeyboardTheme.swift */,
+				7B00F0020000000000000001 /* ThemeStore.swift */,
+				7B00F0050000000000000001 /* AppThemeOverride.swift */,
+				7B00F0030000000000000001 /* ItermColorSchemeService.swift */,
+				AACC00110022003300440001 /* ProAccess.swift */,
+				AACC00110022003300550001 /* ContactEmails.swift */,
 				40A1B2C3D4E5F60718293A00 /* UserDictionary.swift */,
+				40A1B2C3D4E5F60718293B00 /* PhraseLearning.swift */,
 				D1C7F0010000000000000001 /* DictationCleaner.swift */,
 				D1C7F00C0000000000000001 /* DictationPromptContext.swift */,
 				D1C7F0090000000000000001 /* DictationRepairs.swift */,
@@ -278,6 +746,12 @@
 			children = (
 				39B154558F403E2E4BF49261 /* Assets.xcassets */,
 				90D5BA610510ADA399E49F5A /* MonkeyBoardApp.swift */,
+				7B00F0040000000000000001 /* ThemeBrowserView.swift */,
+				7B00F0060000000000000001 /* KeyboardThemeIntents.swift */,
+				AACC00110022003300440008 /* ProView.swift */,
+				DACC00110022003300440001 /* DataCreditsView.swift */,
+				DACC00110022003300440003 /* Licenses */,
+				AACC00110022003300440005 /* ProStore.swift */,
 				8DF70CC5D9E61B3FC8414E4E /* AppIcon.icon */,
 				D1C7F0050000000000000001 /* Info.plist */,
 				A1B2C3D4E5F60718293A4B5C /* MonkeyBoard.entitlements */,
@@ -317,6 +791,7 @@
 			isa = PBXGroup;
 			children = (
 				A0BBA8E7B35D544FADF7521F /* KeyboardUITests.swift */,
+				5C4EE75A0011002200330002 /* StoreScreenshots.swift */,
 			);
 			name = UITests;
 			path = UITests;
@@ -337,6 +812,8 @@
 			isa = PBXGroup;
 			children = (
 				CFF45281CAE6ED14B450C3A9 /* KeyboardTests.swift */,
+				DF8642589CBB8AC231744D6E /* MultilingualKeyboardTests.swift */,
+				AACC00110022003300440010 /* MonkeyBoard.storekit */,
 			);
 			name = Tests;
 			path = Tests;
@@ -422,6 +899,27 @@
 		3C9AD2918C12496EC8755607 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
+				KnownAssetTags = (
+					"lang-es",
+					"lang-fr",
+					"lang-de",
+					"lang-pt",
+					"lang-it",
+					"lang-ru",
+					"lang-ar",
+					"lang-tr",
+					"lang-id",
+					"lang-vi",
+					"lang-nl",
+					"lang-pl",
+					"lang-fa",
+					"lang-uk",
+					"lang-sv",
+					"lang-he",
+					"lang-el",
+					"lang-cs",
+					"lang-ro",
+				);
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 2730;
 			};
@@ -456,7 +954,103 @@
 				23226428BD2AED053A70E262 /* English.txt in Resources */,
 				C07E00020000000000000002 /* ContextModel.bin in Resources */,
 				E92A00020000000000000002 /* EnglishPredictor.bin in Resources */,
+				E92B00020000000000000002 /* SwipeModel.bin in Resources */,
 				E00100050000000000000002 /* Emoji.txt in Resources */,
+				00B4C34234E25797BA1D9A1C /* Words_es.txt in Resources */,
+				91CACC7A89DB9B3FA4C09B06 /* ContextModel_es.bin in Resources */,
+				AC9D15B2562E252239937C63 /* Predictor_es.bin in Resources */,
+				34720B75518F9ACF7F26AE87 /* SwipeModel_es.bin in Resources */,
+				2C0CD331E393953CD54946F9 /* Emoji_es.txt in Resources */,
+				A965195A79BDF2EF86FD7AA5 /* Words_fr.txt in Resources */,
+				EEE9F80D232561BC3C325312 /* ContextModel_fr.bin in Resources */,
+				7EDEFC63E35626CBA5F7820D /* Predictor_fr.bin in Resources */,
+				FDEA4CD565F17AF5FCDF5E4E /* SwipeModel_fr.bin in Resources */,
+				253684CC662FCF247F7E7291 /* Emoji_fr.txt in Resources */,
+				D63BCBFB5301D76897236395 /* Words_de.txt in Resources */,
+				6DCCDCCA7675A3641B206035 /* ContextModel_de.bin in Resources */,
+				0E5AC6D3ABE14D8835F1B2C3 /* Predictor_de.bin in Resources */,
+				E1A4A4F2C24C769FC8EAD92A /* SwipeModel_de.bin in Resources */,
+				E57C9D53C5964898798808D2 /* Emoji_de.txt in Resources */,
+				0D9CD4EAE46DDE7F17FE9B87 /* Words_pt.txt in Resources */,
+				710874DFD81447A59741C165 /* ContextModel_pt.bin in Resources */,
+				E3A1621BDEB9F07C3556DB92 /* Predictor_pt.bin in Resources */,
+				FAB04986E9667FB36B6DCF19 /* SwipeModel_pt.bin in Resources */,
+				4D36F9E277348E0CB4725333 /* Emoji_pt.txt in Resources */,
+				0F15F0EBFDD279AE25A9BE9C /* Words_it.txt in Resources */,
+				9B6FF4864317900E13514290 /* ContextModel_it.bin in Resources */,
+				340A59131FCB0B9CAA86CA96 /* Predictor_it.bin in Resources */,
+				C1323AF064F4114063146A38 /* SwipeModel_it.bin in Resources */,
+				D3E77385FAB428DA95927A05 /* Emoji_it.txt in Resources */,
+				F10DA5301B609CA90B7B9DC1 /* Words_ru.txt in Resources */,
+				0A3A5088C72E6848B8130A29 /* ContextModel_ru.bin in Resources */,
+				FEB6627EA06D6DDCB98D6CD8 /* Predictor_ru.bin in Resources */,
+				7F48DAC25242BCB960014073 /* SwipeModel_ru.bin in Resources */,
+				7255AE1CC409D5B0F15B2719 /* Emoji_ru.txt in Resources */,
+				BAA5099064C2F5DFAF191860 /* Words_ar.txt in Resources */,
+				358B8FE27CEAAFE703809101 /* ContextModel_ar.bin in Resources */,
+				B2E6D67F3A8B7793AE0378FF /* Predictor_ar.bin in Resources */,
+				CE09FD484770D1B93E07FAC9 /* SwipeModel_ar.bin in Resources */,
+				47379EB189702EDDF303C7F4 /* Emoji_ar.txt in Resources */,
+				51AE7F7223917F40527DE2D2 /* Words_tr.txt in Resources */,
+				EA5B0E1956BE1C64F3212CB5 /* ContextModel_tr.bin in Resources */,
+				AC1E7D59F1A2502555F4499E /* Predictor_tr.bin in Resources */,
+				FC2171D1AE700801E05906B4 /* SwipeModel_tr.bin in Resources */,
+				AA08FC6E25701D3666CE1945 /* Emoji_tr.txt in Resources */,
+				973FBD7BEA986C2CB9353AF1 /* Words_id.txt in Resources */,
+				79BF5483B1C96D707FEFEF22 /* ContextModel_id.bin in Resources */,
+				3EFEC1D1DB71530761F1C6C6 /* Predictor_id.bin in Resources */,
+				77093E731E0C89AC96E0BCB4 /* SwipeModel_id.bin in Resources */,
+				D4586E88AA91901A2F850D6D /* Emoji_id.txt in Resources */,
+				8BBF6730DE09D320BF353672 /* Words_vi.txt in Resources */,
+				E4A2A72BA37BA5A1BB08E901 /* ContextModel_vi.bin in Resources */,
+				C29B6605B2ED66BA54E7B49B /* Predictor_vi.bin in Resources */,
+				A9D048581B2A3180675E8D46 /* SwipeModel_vi.bin in Resources */,
+				D5F17B474033EFCE469AF045 /* Emoji_vi.txt in Resources */,
+				F6FB6DB8CEB20285029E349C /* Words_nl.txt in Resources */,
+				FF4A74F09BCE116543D8A493 /* ContextModel_nl.bin in Resources */,
+				BB1F892D0DF0A813E3118DE5 /* Predictor_nl.bin in Resources */,
+				0222C08234E38FA148C4F8F3 /* SwipeModel_nl.bin in Resources */,
+				25C898A7C7FC4159874EE865 /* Emoji_nl.txt in Resources */,
+				A3B3A09EE4346E51D0B08C0F /* Words_pl.txt in Resources */,
+				7AC8040F7F8CA9B07D58445F /* ContextModel_pl.bin in Resources */,
+				F8AF294B84F4BBACE8A8B1EE /* Predictor_pl.bin in Resources */,
+				182A1CD78F87061246271F6B /* SwipeModel_pl.bin in Resources */,
+				5E0EB66D089AE6ADB5F3493E /* Emoji_pl.txt in Resources */,
+				9A7C48E4B3A313BB567D7F97 /* Words_fa.txt in Resources */,
+				F9A291980CE570A26CA0EC9A /* ContextModel_fa.bin in Resources */,
+				8B07AD63349F09981E53A73B /* Predictor_fa.bin in Resources */,
+				458CC0AC417FC77C0E54E53C /* SwipeModel_fa.bin in Resources */,
+				0E6398024ACA8F6F02932530 /* Emoji_fa.txt in Resources */,
+				97A4BC488F09798157DA5605 /* Words_uk.txt in Resources */,
+				A02233924574B22CE20FD8EF /* ContextModel_uk.bin in Resources */,
+				F5623E0772F28ED91D592865 /* Predictor_uk.bin in Resources */,
+				EEBDA403B4EF82A9F9DB39C3 /* SwipeModel_uk.bin in Resources */,
+				53E5670850020605274B71D6 /* Emoji_uk.txt in Resources */,
+				1EF2E5B3729EDF84CFAC16F1 /* Words_sv.txt in Resources */,
+				C580C885F7DF5F1C419F454A /* ContextModel_sv.bin in Resources */,
+				99393F0D3D21611A6EA8D494 /* Predictor_sv.bin in Resources */,
+				A0910871A88C45FF478549D2 /* SwipeModel_sv.bin in Resources */,
+				4BED27BED10E40D603EE48EC /* Emoji_sv.txt in Resources */,
+				1AE3EA0026671951456DF9BC /* Words_he.txt in Resources */,
+				3B8E13F960FCF9C05AAD40FD /* ContextModel_he.bin in Resources */,
+				6A8CC1561F713388C6C6C270 /* Predictor_he.bin in Resources */,
+				E82734B2E1A8ECED65A42CF8 /* SwipeModel_he.bin in Resources */,
+				D3DD3E5CAA029BF4D112C694 /* Emoji_he.txt in Resources */,
+				DB2C05D209E92D06CB78CC17 /* Words_el.txt in Resources */,
+				3243969B168D7B2A3916F4BD /* ContextModel_el.bin in Resources */,
+				A26D41F7728BD1AA84A3DD37 /* Predictor_el.bin in Resources */,
+				CA5A8838E2E297F17FB46682 /* SwipeModel_el.bin in Resources */,
+				70CF8C4D3386535204BA9342 /* Emoji_el.txt in Resources */,
+				B0342D3B37588A385DE98D1B /* Words_cs.txt in Resources */,
+				64C5110C0D32E2EF17133AD4 /* ContextModel_cs.bin in Resources */,
+				7B050FE2D11569F236792696 /* Predictor_cs.bin in Resources */,
+				293B37E35973BE8535392812 /* SwipeModel_cs.bin in Resources */,
+				9F10FAD14861B3EFF4F5BEEC /* Emoji_cs.txt in Resources */,
+				6CF83C62B898FBD4C45034E9 /* Words_ro.txt in Resources */,
+				12B502548A8C8819022CDDF5 /* ContextModel_ro.bin in Resources */,
+				977F4038B6D88E51C95D7942 /* Predictor_ro.bin in Resources */,
+				4E03A13CF352290101B8AC9B /* SwipeModel_ro.bin in Resources */,
+				AFD04EDD7451FC48C01874D1 /* Emoji_ro.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -468,6 +1062,7 @@
 				AA271E38F93F6EB067D6E61A /* English.txt in Resources */,
 				C07E00020000000000000003 /* ContextModel.bin in Resources */,
 				E92A00020000000000000003 /* EnglishPredictor.bin in Resources */,
+				E92B00020000000000000003 /* SwipeModel.bin in Resources */,
 				E00100050000000000000003 /* Emoji.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -476,6 +1071,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AACC00110022003300440012 /* MonkeyBoard.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -484,12 +1080,109 @@
 			buildActionMask = 2147483647;
 			files = (
 				FB851B6466E128E23E26AA39 /* Assets.xcassets in Resources */,
+				DACC00110022003300440004 /* Licenses in Resources */,
 				FB9EAE8BE864E55041407BAB /* PrivacyInfo.xcprivacy in Resources */,
 				4AF08A4B02F692876D3A0FF0 /* English.txt in Resources */,
 				C07E00020000000000000001 /* ContextModel.bin in Resources */,
 				E92A00020000000000000001 /* EnglishPredictor.bin in Resources */,
+				E92B00020000000000000001 /* SwipeModel.bin in Resources */,
 				E00100050000000000000001 /* Emoji.txt in Resources */,
+				4A98E1F6776FE69A2EEFFCDC /* Words_es.txt in Resources */,
+				DBD76B5CCA98A113618AED3E /* ContextModel_es.bin in Resources */,
+				099617A4FEFBABE63B3DD7BF /* Predictor_es.bin in Resources */,
+				E4A7839CBE1252D121F60C78 /* SwipeModel_es.bin in Resources */,
+				6812A2B7C20E5E8CFFA60145 /* Emoji_es.txt in Resources */,
+				43172FF9B27EF3C84C77AD8A /* Words_fr.txt in Resources */,
+				271B30AF714C219AC32B9CB0 /* ContextModel_fr.bin in Resources */,
+				D4EE1FBD2DB43D9BCBEA5A85 /* Predictor_fr.bin in Resources */,
+				23625DE39B4F701E616151C9 /* SwipeModel_fr.bin in Resources */,
+				577D445F133A03AAFF238029 /* Emoji_fr.txt in Resources */,
+				BF4C54FDB1C5B778D1529E54 /* Words_de.txt in Resources */,
+				D98E8D231C12A4C153B4BA8C /* ContextModel_de.bin in Resources */,
+				3E73656A70E4B0A3E6D66115 /* Predictor_de.bin in Resources */,
+				A7F460C2551267F7EFDFF6DE /* SwipeModel_de.bin in Resources */,
+				346E862F785B26754F56DAFE /* Emoji_de.txt in Resources */,
+				8B888F26DAF9646D174CAF98 /* Words_pt.txt in Resources */,
+				4965645E1BE504CCEE469135 /* ContextModel_pt.bin in Resources */,
+				2A411706F91EF22B3334702D /* Predictor_pt.bin in Resources */,
+				3875986C976B979CD036AAA0 /* SwipeModel_pt.bin in Resources */,
+				EE97239F1050782782821FCF /* Emoji_pt.txt in Resources */,
+				E0F961803702F73D8101BBDC /* Words_it.txt in Resources */,
+				A8C5A9B69A4AD3B8A5ABF07C /* ContextModel_it.bin in Resources */,
+				242299FA652C9C0807C3258F /* Predictor_it.bin in Resources */,
+				F4D2FA40F6C72E2CCF994DF0 /* SwipeModel_it.bin in Resources */,
+				D07FA7B995751DDEDFA5AB2E /* Emoji_it.txt in Resources */,
+				74AD530946A54AEB7E6BEFC3 /* Words_ru.txt in Resources */,
+				4F2CEB45EB62188A7CB02163 /* ContextModel_ru.bin in Resources */,
+				46A18B2F63CA1762B8C86F61 /* Predictor_ru.bin in Resources */,
+				F26CA24BA3E61C884A51312E /* SwipeModel_ru.bin in Resources */,
+				5CCC614A84ADE03CCA022E3C /* Emoji_ru.txt in Resources */,
+				83DB698C17CB8EDE49D29FAB /* Words_ar.txt in Resources */,
+				B8F280B2C66D0E0AA12630F9 /* ContextModel_ar.bin in Resources */,
+				F7A295363491A4D3D764B06E /* Predictor_ar.bin in Resources */,
+				BC877F39F6DFC78763D19048 /* SwipeModel_ar.bin in Resources */,
+				8FEC9B3629D076CFBA40323A /* Emoji_ar.txt in Resources */,
+				02E9E2D8F9D0A731A9F5B9FE /* Words_tr.txt in Resources */,
+				287837BF031FA5CA69B789E3 /* ContextModel_tr.bin in Resources */,
+				F278CFF2B35E5A85C38CC1BB /* Predictor_tr.bin in Resources */,
+				E118F7D75F4A734DBE55C4EB /* SwipeModel_tr.bin in Resources */,
+				5CA50CD24716E254E260692E /* Emoji_tr.txt in Resources */,
+				790CC4A1FE03BEED9825ADD5 /* Words_id.txt in Resources */,
+				5942A465E8A19C84B52BFF55 /* ContextModel_id.bin in Resources */,
+				C135581CE8542B10C1DA36F1 /* Predictor_id.bin in Resources */,
+				0DEFDD6916590F8545768310 /* SwipeModel_id.bin in Resources */,
+				C2CA480925BE969098A81257 /* Emoji_id.txt in Resources */,
 				3D6FD8D57DE164633CFFC44C /* AppIcon.icon in Resources */,
+				7C1B83F0B49F067094ED89B2 /* Words_vi.txt in Resources */,
+				2910C93DDEEDFF6688B39D77 /* ContextModel_vi.bin in Resources */,
+				2C24A57846774B5A4EBC95B4 /* Predictor_vi.bin in Resources */,
+				A1003CA266FDF653F0C4F784 /* SwipeModel_vi.bin in Resources */,
+				70C6441E0BE8F9267972E6C1 /* Emoji_vi.txt in Resources */,
+				23B8E94FA10145B1B12DB059 /* Words_nl.txt in Resources */,
+				C2ECDD767576DB1B4B7DC112 /* ContextModel_nl.bin in Resources */,
+				BE924FC365D1518B9842577E /* Predictor_nl.bin in Resources */,
+				6AED8246BEE797686D8F36AF /* SwipeModel_nl.bin in Resources */,
+				2BD10AD4955AFCF3A2CCA3FB /* Emoji_nl.txt in Resources */,
+				8014017410ACFFA6395A044D /* Words_pl.txt in Resources */,
+				AA6762C24F795D7BFBA5731D /* ContextModel_pl.bin in Resources */,
+				3D0C1E3F849652049FFE3DC3 /* Predictor_pl.bin in Resources */,
+				78F2C3FC828623837661222D /* SwipeModel_pl.bin in Resources */,
+				0FEBA85F05FEBE002711F5A4 /* Emoji_pl.txt in Resources */,
+				8795C0A9A51151889FA562CA /* Words_fa.txt in Resources */,
+				C8CC612A68CEA7502E950F71 /* ContextModel_fa.bin in Resources */,
+				0F9AE9F82600D088D7002C88 /* Predictor_fa.bin in Resources */,
+				E60F50A0153D17324545F291 /* SwipeModel_fa.bin in Resources */,
+				685936D80255AEA1A4D8D101 /* Emoji_fa.txt in Resources */,
+				1A94603F4C38455009812DE1 /* Words_uk.txt in Resources */,
+				C5EE1E56FC11777178E50FF6 /* ContextModel_uk.bin in Resources */,
+				0218A8B1B312A92AC0AF37DF /* Predictor_uk.bin in Resources */,
+				F462C82BA1D6590ACA889515 /* SwipeModel_uk.bin in Resources */,
+				1D3C700CD722B056A9C8CD21 /* Emoji_uk.txt in Resources */,
+				7D758EA3219A7BABDED38688 /* Words_sv.txt in Resources */,
+				EEF75EFCBE9ABE31037A18B4 /* ContextModel_sv.bin in Resources */,
+				A56F87296AC11200D8A8AED7 /* Predictor_sv.bin in Resources */,
+				BB8614E65BC2C945A6A313BC /* SwipeModel_sv.bin in Resources */,
+				5F215DC584B7271BAA0245F2 /* Emoji_sv.txt in Resources */,
+				6873B9D8B420C9D2E60CB832 /* Words_he.txt in Resources */,
+				F9F9577AFF0E8142B0C8A4AC /* ContextModel_he.bin in Resources */,
+				C6111A782173121F0BF5FED6 /* Predictor_he.bin in Resources */,
+				1F469AFE1DDDB94C39CA18D6 /* SwipeModel_he.bin in Resources */,
+				441FDA444DC17DDCFBB8A458 /* Emoji_he.txt in Resources */,
+				41E4F4B64A53AC163E4C7CF7 /* Words_el.txt in Resources */,
+				1C3F75DCD1BAAD7EA8918C03 /* ContextModel_el.bin in Resources */,
+				E77569F46286E8A8A7A274B7 /* Predictor_el.bin in Resources */,
+				1989956E89E2E73EEE28BAD7 /* SwipeModel_el.bin in Resources */,
+				042D915B0E1272C25BD359D6 /* Emoji_el.txt in Resources */,
+				B5AE21F1C50340FE1E0BAA3F /* Words_cs.txt in Resources */,
+				C263D955D982B2559A8B8811 /* ContextModel_cs.bin in Resources */,
+				8F7DEFA1C00782792894BB2F /* Predictor_cs.bin in Resources */,
+				4344B86347B608BF5A099628 /* SwipeModel_cs.bin in Resources */,
+				D06FF77D88078F259C46D2A4 /* Emoji_cs.txt in Resources */,
+				3B13E169FA98B7FF46F7F7DC /* Words_ro.txt in Resources */,
+				1D706CD59B747B8211DD9D83 /* ContextModel_ro.bin in Resources */,
+				B06843306CF858228BB93913 /* Predictor_ro.bin in Resources */,
+				F4E61E4FEED335F1E3AC1D23 /* SwipeModel_ro.bin in Resources */,
+				E3C6ADEC314CF49FD4A9A9D5 /* Emoji_ro.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -500,7 +1193,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C041A0F4B7D3631475C64134 /* LanguagePackManager.swift in Sources */,
+				AACC00110022003300440006 /* ProStore.swift in Sources */,
+				AACC00110022003300440009 /* ProView.swift in Sources */,
+				DACC00110022003300440002 /* DataCreditsView.swift in Sources */,
 				D7FC3F38B85BE042D36C5E88 /* MonkeyBoardApp.swift in Sources */,
+				7B0000040000000000000001 /* ThemeBrowserView.swift in Sources */,
+				7B0000060000000000000001 /* KeyboardThemeIntents.swift in Sources */,
 				375773DFD483DFEB63C1EF36 /* KeyButton.swift in Sources */,
 				810010D3E539D5FD25B804FB /* KeyboardLayout.swift in Sources */,
 				F870B9029264CCAA0B49AC5C /* KeyboardView.swift in Sources */,
@@ -508,10 +1207,22 @@
 				D75A8447775B503F96A7E535 /* Completions.swift in Sources */,
 				B6B64ABC1E73C9713D7CCB57 /* SwipeDecoder.swift in Sources */,
 				4DB82FFDAA48C8CAA58B7DDA /* SwipeInput.swift in Sources */,
+				AACC00110022003300440002 /* ProAccess.swift in Sources */,
+				AACC00110022003300550002 /* ContactEmails.swift in Sources */,
 				38F96758B33825A11C43D7A1 /* KeyboardSettings.swift in Sources */,
+				7B0000010000000000000001 /* KeyboardTheme.swift in Sources */,
+				7B0000020000000000000001 /* ThemeStore.swift in Sources */,
+				7B0000050000000000000001 /* AppThemeOverride.swift in Sources */,
+				7B0000030000000000000001 /* ItermColorSchemeService.swift in Sources */,
 				40A1B2C3D4E5F60718293A01 /* UserDictionary.swift in Sources */,
+				40A1B2C3D4E5F60718293B01 /* PhraseLearning.swift in Sources */,
 				C07E00010000000000000001 /* ContextModel.swift in Sources */,
+				57EAD10950E695F3E56A00DF /* KeyboardLanguage.swift in Sources */,
+				2A269AFF67A225AC23964741 /* Misspellings.swift in Sources */,
+				002DAFAA784E5CB2B9D31BBF /* MultilingualCompletions.swift in Sources */,
+				D7FE81F96B1E8A5C5040A3B8 /* LanguageSwitcherPanel.swift in Sources */,
 				E92A00010000000000000001 /* EnglishPredictor.swift in Sources */,
+				E92B00010000000000000001 /* SwipeModel.swift in Sources */,
 				E00100010000000000000001 /* EmojiCatalog.swift in Sources */,
 				E00100020000000000000001 /* EmojiPanel.swift in Sources */,
 				E00100030000000000000001 /* ClipboardHistory.swift in Sources */,
@@ -532,19 +1243,34 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5D7882E3105656A8EA8E340B /* LanguagePackManager.swift in Sources */,
 				47B367D930BB7BC997E92698 /* KeyButton.swift in Sources */,
 				48D3C87477B35C3330BFA039 /* KeyboardLayout.swift in Sources */,
 				0FF0F4507B673EFC4A17382A /* KeyboardView.swift in Sources */,
 				E84430D297CA43365D64C657 /* TypingState.swift in Sources */,
 				6E43361759FAD7C989DD8D2A /* KeyboardTests.swift in Sources */,
+				D6A92AEAB15020BE970D898A /* MultilingualKeyboardTests.swift in Sources */,
 				370DB38600AE4075BA99C1DB /* KeyboardViewController.swift in Sources */,
 				7D332E9F673F8E3B53C8BBDA /* Completions.swift in Sources */,
 				8C6FC936AA66F10EF6BA68FE /* SwipeDecoder.swift in Sources */,
 				587510428E9FD2812B3D0051 /* SwipeInput.swift in Sources */,
+				AACC00110022003300440003 /* ProAccess.swift in Sources */,
+				AACC00110022003300550003 /* ContactEmails.swift in Sources */,
 				81ED621F054FF1CADED64D60 /* KeyboardSettings.swift in Sources */,
+				7B0000010000000000000002 /* KeyboardTheme.swift in Sources */,
+				7B0000020000000000000002 /* ThemeStore.swift in Sources */,
+				7B0000050000000000000002 /* AppThemeOverride.swift in Sources */,
+				7B0000060000000000000002 /* KeyboardThemeIntents.swift in Sources */,
+				7B0000030000000000000002 /* ItermColorSchemeService.swift in Sources */,
 				40A1B2C3D4E5F60718293A02 /* UserDictionary.swift in Sources */,
+				40A1B2C3D4E5F60718293B02 /* PhraseLearning.swift in Sources */,
 				C07E00010000000000000002 /* ContextModel.swift in Sources */,
+				12365AF5F72AF8366555506F /* KeyboardLanguage.swift in Sources */,
+				01BD228C0BCC19959651AB06 /* Misspellings.swift in Sources */,
+				D0983BEE281C96A81C87BD30 /* MultilingualCompletions.swift in Sources */,
+				FE7064A4BD922E9C73885678 /* LanguageSwitcherPanel.swift in Sources */,
 				E92A00010000000000000002 /* EnglishPredictor.swift in Sources */,
+				E92B00010000000000000002 /* SwipeModel.swift in Sources */,
 				E00100010000000000000002 /* EmojiCatalog.swift in Sources */,
 				E00100020000000000000002 /* EmojiPanel.swift in Sources */,
 				E00100030000000000000002 /* ClipboardHistory.swift in Sources */,
@@ -566,6 +1292,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				194777D3F29500D5C40BBE28 /* KeyboardUITests.swift in Sources */,
+				5C4EE75A0011002200330001 /* StoreScreenshots.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -573,6 +1300,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E190BA85396DE642C8F7367B /* LanguagePackManager.swift in Sources */,
 				0FD91C2AFFF4ACAC21FEA6A5 /* KeyButton.swift in Sources */,
 				F64BD89E281A25A2B5CDF646 /* KeyboardLayout.swift in Sources */,
 				AF4666A79A2B15DEA7F79214 /* KeyboardView.swift in Sources */,
@@ -581,10 +1309,21 @@
 				62137766058DCD9BBD1C9021 /* Completions.swift in Sources */,
 				59DAB7939CF375A71D6717F9 /* SwipeDecoder.swift in Sources */,
 				73ABDEC6A3857550C4BBB9D4 /* SwipeInput.swift in Sources */,
+				AACC00110022003300440004 /* ProAccess.swift in Sources */,
+				AACC00110022003300550004 /* ContactEmails.swift in Sources */,
 				D3735F460C3755BD78C42E2E /* KeyboardSettings.swift in Sources */,
+				7B0000010000000000000003 /* KeyboardTheme.swift in Sources */,
+				7B0000020000000000000003 /* ThemeStore.swift in Sources */,
+				7B0000050000000000000003 /* AppThemeOverride.swift in Sources */,
 				40A1B2C3D4E5F60718293A03 /* UserDictionary.swift in Sources */,
+				40A1B2C3D4E5F60718293B03 /* PhraseLearning.swift in Sources */,
 				C07E00010000000000000003 /* ContextModel.swift in Sources */,
+				B824E711C07B24A9CB191E05 /* KeyboardLanguage.swift in Sources */,
+				E2D9673A2BAB842D358ACEC6 /* Misspellings.swift in Sources */,
+				95FD59212A43242727460751 /* MultilingualCompletions.swift in Sources */,
+				E16AC9BD8D5EF64EEC627CB5 /* LanguageSwitcherPanel.swift in Sources */,
 				E92A00010000000000000003 /* EnglishPredictor.swift in Sources */,
+				E92B00010000000000000003 /* SwipeModel.swift in Sources */,
 				E00100010000000000000003 /* EmojiCatalog.swift in Sources */,
 				E00100020000000000000003 /* EmojiPanel.swift in Sources */,
 				E00100030000000000000003 /* ClipboardHistory.swift in Sources */,
@@ -745,6 +1484,7 @@
 		9A25D73070D32E639F29F6BD /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ENABLE_ON_DEMAND_RESOURCES = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/MonkeyBoard.entitlements;
@@ -869,6 +1609,7 @@
 		E525C8BCC5BBFC4DBCBF5340 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ENABLE_ON_DEMAND_RESOURCES = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_ENTITLEMENTS = App/MonkeyBoard.entitlements;

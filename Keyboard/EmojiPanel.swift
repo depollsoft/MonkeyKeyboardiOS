@@ -17,7 +17,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
 
     private let preferences: KeyboardPreferences
     private let recent = RecentEmoji()
-    private let catalog = EmojiCatalog.shared
+    private let catalog: EmojiCatalog
     private let back = UIButton(type: .system)
     private let search = UIButton(type: .system)
     private let clear = UIButton(type: .system)
@@ -34,12 +34,14 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     private var variants: [String]?
     private var glyphs = [String]()
     private(set) var searching = false
-    var typingState: TypingState { query?.state ?? TypingState() }
+    var typingState: TypingState { query?.state ?? TypingState(language: preferences.activeLanguage) }
     private var layoutSize: CGSize = .zero
     private var previousOffset: CGPoint = .zero
+    private var appearance: KeyboardAppearance = .defaultAdaptive
 
     init(preferences: KeyboardPreferences) {
         self.preferences = preferences
+        self.catalog = EmojiCatalog.shared(for: preferences.activeLanguage)
         super.init(frame: .zero)
         back.setTitle("ABC", for: .normal)
         back.titleLabel?.font = .preferredFont(forTextStyle: .headline)
@@ -51,7 +53,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
         search.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onFeedback?()
-            if self.query == nil { self.query = EmojiQuery() }
+            if self.query == nil { self.query = EmojiQuery(language: self.preferences.activeLanguage) }
             self.editing = true
             self.refresh()
         }, for: .touchUpInside)
@@ -126,6 +128,22 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
 
     required init?(coder: NSCoder) { fatalError() }
 
+    func applyAppearance(_ appearance: KeyboardAppearance) {
+        guard self.appearance != appearance else { return }
+        self.appearance = appearance
+        let palette = appearance.palette
+        let accent = palette?.accent ?? .monkeyTeal
+        tintColor = accent
+        back.tintColor = accent
+        clear.tintColor = palette?.toolbarIcon ?? accent
+        trailing.tintColor = palette?.toolbarIcon ?? accent
+        caret.backgroundColor = accent
+        empty.textColor = palette?.panelSecondaryText ?? .secondaryLabel
+        let savedOffset = grid.contentOffset
+        refresh()
+        grid.contentOffset = savedOffset
+    }
+
     func press(_ key: Key) {
         guard searching else { return }
         if key == .enter {
@@ -166,8 +184,14 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
             config.title = choosing ? "Choose skin tone" : text.isEmpty ? "Search emoji" : text
         }
         config.titleLineBreakMode = .byTruncatingHead
-        config.baseForegroundColor = searching || choosing ? .label : UIColor.label.withAlphaComponent(0.76)
-        config.background.backgroundColor = choosing ? .clear : .tertiarySystemFill
+        let palette = appearance.palette
+        let accent = palette?.accent ?? .monkeyTeal
+        let canvasPrimaryInk = palette?.suggestionText ?? .label
+        let pillPrimaryInk = palette?.panelPillText ?? .label
+        let pillSecondaryInk = palette?.panelPillSecondaryText ?? UIColor.label.withAlphaComponent(0.76)
+        let fieldFill = palette?.panelPillFill ?? .tertiarySystemFill
+        config.baseForegroundColor = choosing ? canvasPrimaryInk : (searching ? pillPrimaryInk : pillSecondaryInk)
+        config.background.backgroundColor = choosing ? .clear : fieldFill
         config.background.cornerRadius = 10
         let padding: CGFloat = searching ? 3 : 6
         config.background.backgroundInsets = .init(top: padding, leading: 0, bottom: padding, trailing: 0)
@@ -176,17 +200,17 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
         search.accessibilityValue = searching ? text : nil
         queryText.isHidden = !searching
         queryText.text = text.isEmpty ? "Search" : text
-        queryText.textColor = text.isEmpty ? UIColor.label.withAlphaComponent(0.7) : .label
+        queryText.textColor = text.isEmpty ? pillSecondaryInk : pillPrimaryInk
         caret.isHidden = !searching
         search.isUserInteractionEnabled = !searching && !choosing
         search.accessibilityTraits = search.isUserInteractionEnabled ? .button : .staticText
         tabs.isHidden = hasQuery || choosing
         for (index, button) in categories.enumerated() where !tabs.isHidden {
             let active = index == category
-            button.tintColor = active ? .monkeyTeal : .secondaryLabel
+            button.tintColor = active ? accent : (palette?.toolbarIcon ?? .secondaryLabel)
             button.accessibilityTraits = active ? [.button, .selected] : .button
             button.setPreferredSymbolConfiguration(.init(weight: active ? .bold : .regular), forImageIn: .normal)
-            button.backgroundColor = active ? UIColor.monkeyTeal.withAlphaComponent(0.13) : .clear
+            button.backgroundColor = active ? accent.withAlphaComponent(0.16) : .clear
             button.layer.cornerRadius = 12
         }
         if let variants {
@@ -381,11 +405,15 @@ private final class EmojiCell: UICollectionViewCell {
 
 /// Text and typing modes for the picker never touch the host document.
 private struct EmojiQuery {
-    private(set) var state = TypingState()
+    private(set) var state: TypingState
     private(set) var before = ""
     private var after = ""
     private var swipeLength = 0
     var text: String { before + after }
+
+    init(language: KeyboardLanguage = .english) {
+        self.state = TypingState(language: language)
+    }
 
     mutating func clear() {
         before = ""
@@ -409,12 +437,14 @@ private struct EmojiQuery {
 
     mutating func insertSwipe(_ words: [String]) -> Bool {
         guard let swipe = SwipeInsertion(words: words, before: before, after: after,
-                                         shift: state.shift, selected: false) else { return false }
+                                         shift: state.shift, selected: false,
+                                         language: state.language) else { return false }
         let inserted = insert(swipe.text)
         // A decoded swipe at the limit is handled. Don't fall back to a tap
         // or replace the undo length of the last successful swipe.
         guard inserted > 0 else { return true }
-        swipeLength = inserted
+        // Delete removes the word and keeps the space before it, as in the message.
+        swipeLength = inserted - (swipe.addsSpace ? 1 : 0)
         state.movedCursor()
         state.updateCapitalization(before: before, style: .none)
         return true

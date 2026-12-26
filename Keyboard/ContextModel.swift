@@ -31,17 +31,17 @@ struct SurroundingContext: Equatable, Sendable {
         previous1 != nil || next1 != nil
     }
 
-    static func extract(before: String?, after: String?) -> SurroundingContext {
+    static func extract(before: String?, after: String?, language: KeyboardLanguage = .english) -> SurroundingContext {
         let beforeWindow = String((before ?? "").suffix(300))
         let afterWindow = String((after ?? "").prefix(150))
 
-        let left = parseLeft(beforeWindow)
-        let right = parseRight(afterWindow)
+        let left = parseLeft(beforeWindow, language: language)
+        let right = parseRight(afterWindow, language: language)
 
         var nearby = Set<String>()
         var recent = Set<String>()
-        collectContextWords(in: beforeWindow, nearby: &nearby, recent: &recent)
-        collectContextWords(in: afterWindow, nearby: &nearby, recent: &recent)
+        collectContextWords(in: beforeWindow, language: language, nearby: &nearby, recent: &recent)
+        collectContextWords(in: afterWindow, language: language, nearby: &nearby, recent: &recent)
         if let p1 = left.previous1 { nearby.remove(p1) }
         if let n1 = right.next1 { nearby.remove(n1) }
 
@@ -71,83 +71,89 @@ struct SurroundingContext: Equatable, Sendable {
         var beforeClauseBreak: Bool
     }
 
-    private static func isSentenceBoundary(_ c: Character) -> Bool {
-        c.isNewline || ".!?…".contains(c)
+    private static func isSentenceBoundary(_ c: Character, language: KeyboardLanguage = .english) -> Bool {
+        if language == .greek && c == ";" { return true }
+        return c.isNewline || ".!?…؟".contains(c)
     }
 
-    private static func isClausePunctuation(_ c: Character) -> Bool {
-        ",;:—–".contains(c)
+    private static func isClausePunctuation(_ c: Character, language: KeyboardLanguage = .english) -> Bool {
+        if language == .greek && c == ";" { return false }
+        return ",;:،؛—–".contains(c)
     }
 
     private static func isWordChar(_ c: Character) -> Bool {
         c.isLetter || c == "'" || c == "’"
     }
 
-    private static func normalizeToken(_ raw: String) -> String? {
-        let replaced = raw.replacingOccurrences(of: "’", with: "'").lowercased()
-        let trimmed = replaced.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
-        guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == "'") }) else {
-            return nil
+    private static func normalizeToken(_ raw: String, language: KeyboardLanguage) -> String? {
+        let replaced = raw.replacingOccurrences(of: "’", with: "'")
+        let lowered = language.lowercased(replaced)
+        let trimmed = lowered.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+        guard !trimmed.isEmpty else { return nil }
+        if language == .english {
+            guard trimmed.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == "'") }) else { return nil }
+            return trimmed
         }
+        guard trimmed.allSatisfy({ language.isLanguageLetter($0) }) else { return nil }
         return trimmed
     }
 
-    private static func parseLeft(_ text: String) -> LeftParse {
+    private static func parseLeft(_ text: String, language: KeyboardLanguage) -> LeftParse {
         let chars = Array(text)
         var i = chars.count - 1
         var afterClauseBreak = false
 
         // Skip trailing horizontal whitespace and opening quotes/parens immediately before cursor.
-        while i >= 0 && (chars[i] == " " || chars[i] == "\t" || "([{\"“‘'".contains(chars[i])) {
+        while i >= 0 && (chars[i] == " " || chars[i] == "\t" || "([{\"“‘'«„".contains(chars[i])) {
             i -= 1
         }
         if i < 0 {
             return LeftParse(previous2: nil, previous1: nil, atSentenceStart: true, afterClauseBreak: false)
         }
-        if isSentenceBoundary(chars[i]) {
+        if isSentenceBoundary(chars[i], language: language) {
             return LeftParse(previous2: nil, previous1: nil, atSentenceStart: true, afterClauseBreak: false)
         }
         // Check for sentence-ending punctuation inside closing quotes/parens (e.g. `Test?" `).
-        if "\"'”’)]}".contains(chars[i]) {
+        if "\"'”’)]}»".contains(chars[i]) {
             var j = i
-            while j >= 0 && "\"'”’)]}".contains(chars[j]) { j -= 1 }
-            if j < 0 || isSentenceBoundary(chars[j]) {
+            while j >= 0 && "\"'”’)]}»".contains(chars[j]) { j -= 1 }
+            if j < 0 || isSentenceBoundary(chars[j], language: language) {
                 return LeftParse(previous2: nil, previous1: nil, atSentenceStart: true, afterClauseBreak: false)
             }
             i = j
         }
-        if isClausePunctuation(chars[i]) {
+        if isClausePunctuation(chars[i], language: language) {
             afterClauseBreak = true
-            while i >= 0 && (isClausePunctuation(chars[i]) || chars[i] == " " || chars[i] == "\t" || "\"'”’)]}".contains(chars[i])) {
+            while i >= 0 && (isClausePunctuation(chars[i], language: language) || chars[i] == " " || chars[i] == "\t" || "\"'”’)]}»".contains(chars[i])) {
                 i -= 1
             }
-            if i < 0 || isSentenceBoundary(chars[i]) {
+            if i < 0 || isSentenceBoundary(chars[i], language: language) {
                 return LeftParse(previous2: nil, previous1: nil, atSentenceStart: true, afterClauseBreak: false)
             }
         }
 
         // Read previous1.
-        guard let (w1, nextIndex) = readWordBackward(chars, from: i) else {
+        guard let (w1, nextIndex) = readWordBackward(chars, from: i, language: language) else {
             return LeftParse(previous2: nil, previous1: nil, atSentenceStart: false, afterClauseBreak: afterClauseBreak)
         }
 
         // Read previous2 if within the same clause.
         var j = nextIndex
-        while j >= 0 && (chars[j] == " " || chars[j] == "\t" || "([{\"“‘'".contains(chars[j])) {
+        while j >= 0 && (chars[j] == " " || chars[j] == "\t" || "([{\"“‘'«„".contains(chars[j])) {
             j -= 1
         }
         var w2: String? = nil
-        if j >= 0 && !isSentenceBoundary(chars[j]) && !isClausePunctuation(chars[j]) {
-            if let (word, _) = readWordBackward(chars, from: j) {
+        if j >= 0 && !isSentenceBoundary(chars[j], language: language) && !isClausePunctuation(chars[j], language: language) {
+            if let (word, _) = readWordBackward(chars, from: j, language: language) {
                 w2 = word
             }
         }
         return LeftParse(previous2: w2, previous1: w1, atSentenceStart: false, afterClauseBreak: afterClauseBreak)
     }
 
-    private static func readWordBackward(_ chars: [Character], from start: Int) -> (String, Int)? {
+    private static func readWordBackward(_ chars: [Character], from start: Int, language: KeyboardLanguage) -> (String, Int)? {
         var i = start
-        while i >= 0 && "\"'”’)]}".contains(chars[i]) {
+        while i >= 0 && "\"'”’)]}»".contains(chars[i]) {
             if isWordChar(chars[i]) && chars[i] != "'" && chars[i] != "’" { break }
             i -= 1
         }
@@ -161,11 +167,11 @@ struct SurroundingContext: Equatable, Sendable {
             return nil
         }
         let raw = String(chars[(i + 1)...end])
-        guard let token = normalizeToken(raw) else { return nil }
+        guard let token = normalizeToken(raw, language: language) else { return nil }
         return (token, i)
     }
 
-    private static func parseRight(_ text: String) -> RightParse {
+    private static func parseRight(_ text: String, language: KeyboardLanguage) -> RightParse {
         let chars = Array(text)
         var i = 0
         while i < chars.count && (chars[i] == " " || chars[i] == "\t") {
@@ -174,24 +180,24 @@ struct SurroundingContext: Equatable, Sendable {
         guard i < chars.count else {
             return RightParse(next1: nil, next2: nil, beforeClauseBreak: false)
         }
-        if isSentenceBoundary(chars[i]) || isClausePunctuation(chars[i]) || ")]}”’".contains(chars[i]) {
+        if isSentenceBoundary(chars[i]) || isClausePunctuation(chars[i]) || ")]}”’»".contains(chars[i]) {
             return RightParse(next1: nil, next2: nil, beforeClauseBreak: true)
         }
         // Distinguish opening straight quotes followed by a word (e.g. ` "going now"`)
         // from closing quotes that terminate the current phrase (e.g. `" and then`).
         if chars[i] == "\"" || chars[i] == "'" {
             var peek = i
-            while peek < chars.count && "([{\"“‘'".contains(chars[peek]) {
+            while peek < chars.count && "([{\"“‘'«„".contains(chars[peek]) {
                 peek += 1
             }
             guard peek < chars.count && chars[peek].isLetter else {
                 return RightParse(next1: nil, next2: nil, beforeClauseBreak: true)
             }
         }
-        while i < chars.count && "([{\"“‘'".contains(chars[i]) {
+        while i < chars.count && "([{\"“‘'«„".contains(chars[i]) {
             i += 1
         }
-        guard let (w1, afterW1) = readWordForward(chars, from: i) else {
+        guard let (w1, afterW1) = readWordForward(chars, from: i, language: language) else {
             return RightParse(next1: nil, next2: nil, beforeClauseBreak: false)
         }
         var j = afterW1
@@ -200,14 +206,14 @@ struct SurroundingContext: Equatable, Sendable {
         }
         var w2: String? = nil
         if j < chars.count && !isSentenceBoundary(chars[j]) && !isClausePunctuation(chars[j]) {
-            if let (word, _) = readWordForward(chars, from: j) {
+            if let (word, _) = readWordForward(chars, from: j, language: language) {
                 w2 = word
             }
         }
         return RightParse(next1: w1, next2: w2, beforeClauseBreak: false)
     }
 
-    private static func readWordForward(_ chars: [Character], from start: Int) -> (String, Int)? {
+    private static func readWordForward(_ chars: [Character], from start: Int, language: KeyboardLanguage) -> (String, Int)? {
         var i = start
         while i < chars.count && isWordChar(chars[i]) {
             i += 1
@@ -217,14 +223,15 @@ struct SurroundingContext: Equatable, Sendable {
             return nil
         }
         let raw = String(chars[start..<i])
-        guard let token = normalizeToken(raw) else { return nil }
+        guard let token = normalizeToken(raw, language: language) else { return nil }
         return (token, i)
     }
 
-    private static func collectContextWords(in text: String, nearby: inout Set<String>, recent: inout Set<String>) {
+    private static func collectContextWords(in text: String, language: KeyboardLanguage,
+                                            nearby: inout Set<String>, recent: inout Set<String>) {
         var current = ""
         func flush() {
-            guard current.count >= 2, let normalized = normalizeToken(current), normalized.count >= 2 else { return }
+            guard current.count >= 2, let normalized = normalizeToken(current, language: language), normalized.count >= 2 else { return }
             recent.insert(normalized)
             if normalized.count >= 4 {
                 nearby.insert(normalized)
@@ -248,23 +255,54 @@ struct SurroundingContext: Equatable, Sendable {
 struct ContextLanguageModel: Sendable {
     private final class Cache: @unchecked Sendable {
         private let lock = NSLock()
+        private var activeLanguage: KeyboardLanguage = .english
+        private var loadedLanguage: KeyboardLanguage?
         private var loaded: ContextLanguageModel?
 
-        var current: ContextLanguageModel {
+        var currentLanguage: KeyboardLanguage {
+            lock.withLock { activeLanguage }
+        }
+
+        func setActiveLanguage(_ language: KeyboardLanguage) {
             lock.withLock {
-                if let loaded { return loaded }
-                let url = Bundle(for: ContextModelResources.self).url(forResource: "ContextModel", withExtension: "bin")
-                let model: ContextLanguageModel
-                if let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-                   let parsed = ContextLanguageModel(data: data) {
-                    model = parsed
-                } else {
-                    assertionFailure("Missing or unreadable ContextModel.bin")
-                    model = ContextLanguageModel()
+                activeLanguage = language
+                if loadedLanguage != language {
+                    loaded = nil
+                    loadedLanguage = nil
                 }
-                loaded = model
-                return model
             }
+        }
+
+        func model(for language: KeyboardLanguage) -> ContextLanguageModel {
+            if let cached: ContextLanguageModel = lock.withLock({
+                (loadedLanguage == language) ? loaded : nil
+            }) {
+                return cached
+            }
+            let url = KeyboardLanguage.resourceURL(
+                forResource: language.contextModelResource,
+                withExtension: "bin",
+                in: Bundle(for: ContextModelResources.self)
+            )
+            if let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+               let parsed = ContextLanguageModel(data: data) {
+                lock.withLock {
+                    // Only publish when this language is still active; never overwrite activeLanguage.
+                    if activeLanguage == language {
+                        loaded = parsed
+                        loadedLanguage = language
+                    }
+                }
+                return parsed
+            }
+            if language == .english { assertionFailure("Missing or unreadable ContextModel.bin") }
+            // Do not cache an empty fallback while an on-demand language pack is not yet ready.
+            return ContextLanguageModel()
+        }
+
+        var current: ContextLanguageModel {
+            let lang = lock.withLock { activeLanguage }
+            return model(for: lang)
         }
 
         func releaseCachedMemoryIfLoaded() {
@@ -279,13 +317,19 @@ struct ContextLanguageModel: Sendable {
         }
 
         func clear() {
-            lock.withLock { loaded = nil }
+            lock.withLock {
+                loaded = nil
+                loadedLanguage = nil
+            }
         }
     }
 
     private static let cache = Cache()
+    static var activeLanguage: KeyboardLanguage { cache.currentLanguage }
+    static func setActiveLanguage(_ language: KeyboardLanguage) { cache.setActiveLanguage(language) }
     static var isSharedLoaded: Bool { cache.isLoaded }
     static var shared: ContextLanguageModel { cache.current }
+    static func shared(for language: KeyboardLanguage) -> ContextLanguageModel { cache.model(for: language) }
     static func releaseSharedTransientMemory() { cache.releaseCachedMemoryIfLoaded() }
     static func clearCache() { cache.clear() }
 

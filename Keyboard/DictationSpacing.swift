@@ -31,7 +31,7 @@ enum DictationSpacing {
             if right.dropFirst().first?.isNumber == true { return !last.isNumber }
             return isDotPrefixedWord(right)
         }
-        if ",;:!?…%)]}”’".contains(first) { return false }
+        if ",;:!?…،؛؟%)]}”’»".contains(first) { return false }
         if last == "-" && left.dropLast().last?.isLetter == true && first.isLetter { return false }
         if first == "'" && isContraction(right.dropFirst()) { return false }
         if first == "\"" || first == "'" {
@@ -72,7 +72,7 @@ enum DictationSpacing {
                 }
                 pendingSpace = false
             }
-            if !inAddress, char.isLetter, let last = output.last, ",;:!?".contains(last) {
+            if !inAddress, char.isLetter, let last = output.last, ",;:!?،؛؟".contains(last) {
                 output.append(" ")
             }
             if char == "/" || char == "@" { inAddress = true }

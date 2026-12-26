@@ -57,7 +57,7 @@ The remaining images document earlier builds. Icons, margins and settings have s
 
 ## Swipe typing on the open Duo
 
-The trail follows a single gesture from T toward O, across the split. Lifting inserts “To”. Tapping “Too” changes the whole word. Delete immediately after a swipe removes the whole insertion.
+The trail follows a single gesture from T toward O, across the split. Lifting inserts “To”. Tapping “Too” changes the whole word. Delete immediately after a swipe removes the whole word.
 
 ![A swipe across the fold](15-swipe.png)
 ![Word and alternatives after lifting](16-alternatives.png)

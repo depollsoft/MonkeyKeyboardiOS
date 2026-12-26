@@ -1,0 +1,84 @@
+# launchd jobs that Scripts/ci.sh turns off when it boots a simulator on CI.
+# A fresh simulator starts over 240 processes, which swamps a 3-core runner.
+# The UI tests use none of these. If a new test needs one, remove it here, or the
+# test may fail only on CI. The app's theme shortcuts use App Intents (linkd,
+# siriactionsd), which no UI test covers.
+#
+# Leave these on:
+#   nanoregistryd      the simulator never finishes booting without it
+#   sleepd, healthd    SpringBoard retries sleepd in a busy loop, and sleepd
+#                      needs healthd
+#   contactsd          email suggestions read Contacts through it
+
+# Home Screen widgets, Live Activities and App Intents indexing
+com.apple.chronod
+com.apple.liveactivitiesd
+com.apple.linkd
+com.apple.siriactionsd
+
+# Siri, search and on-device intelligence
+com.apple.assistantd
+com.apple.assistant_cdmd
+com.apple.assistant_service
+com.apple.generativeexperiencesd
+com.apple.hybridsearchd
+com.apple.intelligencecontextd
+com.apple.intelligenceflowd
+com.apple.intelligenceplatformd
+com.apple.intelligencetasksd
+com.apple.knowledgeconstructiond
+com.apple.modelcatalogd
+com.apple.parsec-fbf
+com.apple.parsecd
+com.apple.searchd
+com.apple.siri.context.service
+com.apple.siriinferenced
+com.apple.siriknowledged
+com.apple.sirittsd
+com.apple.spotlightknowledged
+com.apple.spotlightknowledged.updater
+com.apple.suggestd
+com.apple.triald
+
+# Photos and media libraries
+com.apple.assetsd
+com.apple.mediaanalysisd
+com.apple.medialibraryd
+com.apple.photoanalysisd
+
+# Apple apps and their sync services
+com.apple.amsengagementd
+com.apple.avatarsd
+com.apple.calaccessd
+com.apple.dataaccess.dataaccessd
+com.apple.email.maild
+com.apple.financed
+com.apple.fileindexerd
+com.apple.findmy.findmylocated
+com.apple.fitcore
+com.apple.fitnesscoachingd
+com.apple.fitnessintelligenced
+com.apple.followupd
+com.apple.gamed
+com.apple.homed
+com.apple.icloudmailagent
+com.apple.navd
+com.apple.newsd
+com.apple.passd
+com.apple.peopled
+com.apple.remindd
+com.apple.SafariBookmarksSyncAgent
+com.apple.sociallayerd
+com.apple.weatherd
+com.apple.WebBookmarks.webbookmarksd
+
+# Paired devices, Screen Time and calls
+com.apple.FamilyControlsAgent
+com.apple.nanoprefsyncd.2
+com.apple.nanotimekitcompaniond
+com.apple.rapportd
+com.apple.ScreenTimeAgent
+com.apple.ScreenTimeSettingsAgent
+com.apple.sharingd
+com.apple.telephonyutilities.callservicesd
+com.apple.UsageTrackingAgent

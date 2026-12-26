@@ -1,0 +1,46 @@
+“6 bananas for $3?”
+
+A perfectly reasonable question. Having to go hunting for the dollar sign to ask it? Less so.
+
+MonkeyBoard keeps the numbers above the letters and a symbol in the corner of every letter key. Hold D for the dollar sign and M for the question mark. Now go haggle.
+
+Nice misatkee.
+
+You ordered 600 bananas instead of 6. We can’t help with that. But when you type “I made a misatkee,” the bold suggestion shows what Space will fix. Tap Delete right away to get your spelling back.
+
+One coffee. One swipe.
+
+Slide through the letters of an English word and lift to type it. Tap another suggestion to swap words, or hit Delete to undo the whole swipe. Slide along the space bar to move the cursor.
+
+Big phone. Same two thumbs.
+
+On iPhone Duo, unfold the phone and the keys split. Swipe straight across the gap. Fold it and you’re back to one keyboard. You can split the keys on iPad, too.
+
+Carrying 600 bananas? Swipe the toolbar left or right to bring the keys within reach of one thumb.
+
+We won’t tell Grandma.
+
+The banana bread came from the store. Your secret’s safe with us. Suggestions, autocorrection and speech recognition run on your device. MonkeyBoard doesn’t send us your typing or recordings. No ads, no tracking, no MonkeyBoard account.
+
+Give it a spin
+
+Open MonkeyBoard and try every tool for free in the practice editor. Tap Set Up to add the keyboard to other apps. Ordinary typing works with Allow Full Access off.
+
+Typing, swipe, autocorrection, the dictionary, emoji, split and one-handed layouts, and raw dictation are free in other apps.
+
+MonkeyBoard Pro
+
+• Say “Friday, I mean Thursday” and keep just “Thursday.” Clean also removes fillers and handles spoken edits.
+• Speak instructions to draft a message or rewrite selected text. Prompt and Rewrite require Apple Intelligence on a supported device running iOS 26 or later.
+• Hold Paste to turn on clipboard history and keep up to 20 recent clips on your device. History is off by default.
+• Pick separate light and dark palettes or import more color themes.
+
+Dictation and Pro tools in other apps require Allow Full Access. Dictation also needs microphone and speech recognition permissions.
+
+Subscribe monthly or annually, or buy lifetime access once. Eligible customers can try the annual plan free for seven days. Subscriptions renew automatically unless canceled at least 24 hours before renewal. Manage or cancel in your Apple Account subscriptions. To restore a purchase, open Pro and tap Restore Purchases.
+
+Privacy policy
+https://github.com/depollsoft/MonkeyBoardiOS/blob/main/PRIVACY.md
+
+Terms of use
+https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
