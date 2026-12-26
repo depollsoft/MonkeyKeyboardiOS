@@ -983,7 +983,11 @@ final class KeyboardFeaturesUITests: XCTestCase {
         alertField.tap()
         alertField.typeKey("a", modifierFlags: .command)
         alertField.typeText("Zqxk")
-        XCTAssertEqual(alertField.value as? String, "Zqxk")
+        let editedField = editAlert.textFields.matching(NSPredicate(format: "value == %@", "Zqxk")).firstMatch
+        guard editedField.waitForExistence(timeout: 5) else {
+            XCTFail("The dictionary editor did not show the replacement word")
+            return
+        }
         let saveButton = editAlert.buttons["Save"]
         XCTAssertTrue(waitFor(saveButton, timeout: 4))
         if !(saveButton.isEnabled && saveButton.isHittable) {
