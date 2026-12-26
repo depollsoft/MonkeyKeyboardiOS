@@ -137,6 +137,18 @@ private final class KeyboardDriver {
         coordinate(for: id, offset: offset, file: file, line: line).tap()
     }
 
+    // A sheet or keyboard dismissal detaches the input view. Tap the live key
+    // after it returns and discard the old coordinates for subsequent gestures.
+    func tapAfterReattachment(_ key: String, file: StaticString = #filePath, line: UInt = #line) {
+        invalidateFrames()
+        let target = app.keys["key.\(key)"].firstMatch
+        guard target.wait(for: \.isHittable, toEqual: true, timeout: 8) else {
+            XCTFail("Keyboard did not reattach for \(key)", file: file, line: line)
+            return
+        }
+        target.tap()
+    }
+
     func typeKeys(_ keys: [String], file: StaticString = #filePath, line: UInt = #line) {
         for id in keys {
             tapKey(id, file: file, line: line)
@@ -767,21 +779,24 @@ final class KeyboardFeaturesUITests: XCTestCase {
         app.switches["Save copied text"].tap()
         for (index, buttons) in [("Set Up", "Done"), ("openDictionary", "dictionary.done")].enumerated() {
             app.buttons[buttons.0].tap()
-            app.buttons[buttons.1].tap()
-            XCTAssertTrue(waitFor(app.buttons["key.emoji"]))
-            kb.tapKey("a")
+            let close = app.buttons[buttons.1]
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 4))
+            close.tap()
+            kb.tapAfterReattachment("a")
+            kb.assertEditor(index == 0 ? "A" : "Aa")
             app.buttons["Copy"].tap()
             kb.holdKey("pasteText", duration: 0.7)
             XCTAssertTrue(waitFor(app.cells["clipboard.item.\(index)"]))
         }
-        // Hiding the keyboard detaches the UIInputView; tapping the editor again must resume capture.
+        // Start empty so the tap to reopen the keyboard cannot reposition the caret in "Aa".
         app.buttons["Back to keyboard"].tap()
+        app.buttons["Clear"].tap()
+        kb.assertEditor("")
         XCTAssertTrue(waitFor(app.buttons["Hide keyboard"]))
         app.buttons["Hide keyboard"].tap()
         kb.editor.tap()
-        XCTAssertTrue(waitFor(app.buttons["key.emoji"]))
-        kb.invalidateFrames()
-        kb.tapKey("b")
+        kb.tapAfterReattachment("b")
+        kb.assertEditor("B")
         app.buttons["Copy"].tap()
         kb.holdKey("pasteText", duration: 0.7)
         XCTAssertTrue(waitFor(app.cells["clipboard.item.2"]))
@@ -966,8 +981,13 @@ final class KeyboardFeaturesUITests: XCTestCase {
         XCTAssertTrue(waitFor(editAlert, timeout: 4))
         let alertField = editAlert.textFields.firstMatch
         alertField.tap()
-        let clearString = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6)
-        alertField.typeText(clearString + "Zqxk")
+        alertField.typeKey("a", modifierFlags: .command)
+        alertField.typeText("Zqxk")
+        let editedField = editAlert.textFields.matching(NSPredicate(format: "value == %@", "Zqxk")).firstMatch
+        guard editedField.waitForExistence(timeout: 5) else {
+            XCTFail("The dictionary editor did not show the replacement word")
+            return
+        }
         let saveButton = editAlert.buttons["Save"]
         XCTAssertTrue(waitFor(saveButton, timeout: 4))
         if !(saveButton.isEnabled && saveButton.isHittable) {
@@ -990,10 +1010,10 @@ final class KeyboardFeaturesUITests: XCTestCase {
         // Close Dictionary and verify the edited capitalization takes effect in the playground.
         app.buttons["dictionary.done"].tap()
         app.buttons["Clear"].tap()
-        kb.typeWord("a ")
-        kb.typeWord("zqx")
-        XCTAssertTrue(waitFor(suggestion, timeout: 4))
-        XCTAssertEqual(suggestion.label, "Insert Zqxk")
+        kb.tapAfterReattachment("a")
+        kb.typeWord(" zqx")
+        kb.assertEditor("A zqx")
+        XCTAssertTrue(suggestion.wait(for: \.label, toEqual: "Insert Zqxk", timeout: 4))
 
         // Verify Clear Dictionary flow and clean up state.
         openDictionary.tap()
