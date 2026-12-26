@@ -5,6 +5,53 @@ import UniformTypeIdentifiers
 import WebKit
 import Security
 
+@MainActor
+private func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+    var matches = [T]()
+    if let match = view as? T { matches.append(match) }
+    for subview in view.subviews {
+        matches.append(contentsOf: findViews(of: type, in: subview))
+    }
+    return matches
+}
+
+@MainActor
+private func findControl<T: UIView>(_ type: T.Type, id: String, in view: UIView) -> T? {
+    if let match = view as? T, match.accessibilityIdentifier == id { return match }
+    for child in view.subviews {
+        if let match = findControl(type, id: id, in: child) { return match }
+    }
+    return nil
+}
+
+@MainActor
+private func findButton(label: String, in view: UIView) -> UIButton? {
+    guard !view.isHidden else { return nil }
+    if let button = view as? UIButton, button.accessibilityLabel == label { return button }
+    for child in view.subviews {
+        if let match = findButton(label: label, in: child) { return match }
+    }
+    return nil
+}
+
+@MainActor
+private func labelWithText(_ expected: String, in view: UIView) -> UILabel? {
+    for subview in view.subviews {
+        if let label = subview as? UILabel, label.text == expected { return label }
+        if let found = labelWithText(expected, in: subview) { return found }
+    }
+    return nil
+}
+
+private func letterGeometry(_ width: CGFloat) -> [(String, CGRect)] {
+    let size = CGSize(width: width, height: KeyboardLayout.preferredHeight(width: width, compactHeight: false))
+    let layout = KeyboardLayout(size: size, layer: .letters, showsGlobe: true)
+    return layout.placements().compactMap {
+        guard $0.key.isLetter, case .text(let label) = $0.key else { return nil }
+        return (label, $0.frame)
+    }
+}
+
 final class ProTests: XCTestCase {
     func testSubscriptionRequiresFutureExpiryAndLifetimeWins() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -119,14 +166,6 @@ final class ProTests: XCTestCase {
 
     @MainActor
     func testDictationUndoSurvivesProChangesWithoutExposingPaidActions() throws {
-        func button(_ label: String, in view: UIView) -> UIButton? {
-            guard !view.isHidden else { return nil }
-            if let control = view as? UIButton, control.accessibilityLabel == label { return control }
-            for child in view.subviews {
-                if let match = button(label, in: child) { return match }
-            }
-            return nil
-        }
         for mode in [DictationCleanupMode.verbatim, .smart, .prompt] {
             for startsPro in [false, true] where startsPro || mode == .verbatim {
                 let host = MockKeyboardHost()
@@ -147,9 +186,9 @@ final class ProTests: XCTestCase {
                 host.hasProAccess.toggle()
                 keyboard.proAccessDidChange()
                 keyboard.layoutIfNeeded()
-                XCTAssertNil(button("Rewrite with model", in: keyboard))
-                XCTAssertNil(button("Use raw transcript", in: keyboard))
-                try XCTUnwrap(button("Undo dictation", in: keyboard)).sendActions(for: .touchUpInside)
+                XCTAssertNil(findButton(label: "Rewrite with model", in: keyboard))
+                XCTAssertNil(findButton(label: "Use raw transcript", in: keyboard))
+                try XCTUnwrap(findButton(label: "Undo dictation", in: keyboard)).sendActions(for: .touchUpInside)
                 XCTAssertEqual(host.beforeCursor, "Hello original", "\(mode), startsPro = \(startsPro)")
                 XCTAssertEqual(host.afterCursor, "!")
             }
@@ -263,14 +302,6 @@ final class ProTests: XCTestCase {
 
     @MainActor
     func testExpiredPaidPostDictationActionDoesNotUndo() throws {
-        func button(_ label: String, in view: UIView) -> UIButton? {
-            guard !view.isHidden else { return nil }
-            if let control = view as? UIButton, control.accessibilityLabel == label { return control }
-            for child in view.subviews {
-                if let match = button(label, in: child) { return match }
-            }
-            return nil
-        }
         let host = MockKeyboardHost()
         host.isPreview = false
         host.hasProAccess = true
@@ -283,12 +314,12 @@ final class ProTests: XCTestCase {
         controller.onDeliver?(.init(cleanedText: "cleaned text", rawText: "raw text",
                                     mode: .smart, usedLocalLLM: false))
         XCTAssertEqual(host.beforeCursor, "Hello cleaned text")
-        let useRaw = try XCTUnwrap(button("Use raw transcript", in: keyboard))
+        let useRaw = try XCTUnwrap(findButton(label: "Use raw transcript", in: keyboard))
         // Simulate expiration right before the user taps the paid action button.
         host.hasProAccess = false
         useRaw.sendActions(for: .touchUpInside)
         XCTAssertEqual(host.beforeCursor, "Hello cleaned text")
-        try XCTUnwrap(button("Undo dictation", in: keyboard)).sendActions(for: .touchUpInside)
+        try XCTUnwrap(findButton(label: "Undo dictation", in: keyboard)).sendActions(for: .touchUpInside)
         XCTAssertEqual(host.beforeCursor, "Hello ")
     }
 
@@ -1167,15 +1198,6 @@ final class KeyboardTests: XCTestCase {
 
     @MainActor
     func testKeyboardSettingsThemeSwitcherVisibleOnWideStandardLayout() throws {
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews {
-                matches.append(contentsOf: findViews(of: type, in: subview))
-            }
-            return matches
-        }
-
         for width in [CGFloat(801), CGFloat(951)] {
             for preview in [false, true] {
                 let height = KeyboardLayout.preferredHeight(width: width, compactHeight: false)
@@ -1332,14 +1354,6 @@ final class KeyboardTests: XCTestCase {
         accessibleSettings.frame = CGRect(x: 0, y: 0, width: width, height: preferredHeight)
         accessibleSettings.setNeedsLayout()
         accessibleSettings.layoutIfNeeded()
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews {
-                matches.append(contentsOf: findViews(of: type, in: subview))
-            }
-            return matches
-        }
         let scroll = try XCTUnwrap(findViews(of: UIScrollView.self, in: accessibleSettings).first)
         let scrollContent = try XCTUnwrap(scroll.subviews.first { $0 is UIStackView })
         XCTAssertEqual(scrollContent.bounds.width, 704, accuracy: 1)
@@ -1385,14 +1399,6 @@ final class KeyboardTests: XCTestCase {
 
     @MainActor
     func testKeyboardSettingsControlsAndPersistence() throws {
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews {
-                matches.append(contentsOf: findViews(of: type, in: subview))
-            }
-            return matches
-        }
         func segmented(_ label: String, in view: UIView) throws -> UISegmentedControl {
             try XCTUnwrap(findViews(of: UISegmentedControl.self, in: view).first { $0.accessibilityLabel == label })
         }
@@ -1534,15 +1540,6 @@ final class KeyboardTests: XCTestCase {
             func apply(_ edit: TypingState.Edit) {}
             func moveCursor(by offset: Int) {}
             func configureGlobe(_ button: UIControl) {}
-        }
-
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews {
-                matches.append(contentsOf: findViews(of: type, in: subview))
-            }
-            return matches
         }
 
         let suite = "HeightResizeTests.\(UUID().uuidString)"
@@ -2202,15 +2199,6 @@ final class CompletionTests: XCTestCase {
 }
 
 final class SwipeTests: XCTestCase {
-    private func geometry(_ width: CGFloat) -> [(String, CGRect)] {
-        let size = CGSize(width: width, height: KeyboardLayout.preferredHeight(width: width, compactHeight: false))
-        let layout = KeyboardLayout(size: size, layer: .letters, showsGlobe: true)
-        return layout.placements().compactMap {
-            guard $0.key.isLetter, case .text(let label) = $0.key else { return nil }
-            return (label, $0.frame)
-        }
-    }
-
     private func gesture(_ word: String, keys: [(String, CGRect)], right: Bool = false) -> [CGPoint] {
         var trace = [CGPoint]()
         for letter in word.lowercased() where letter != "'" {
@@ -2230,7 +2218,7 @@ final class SwipeTests: XCTestCase {
 
     func testOffCenterSwipesAcrossKeyboardWidths() throws {
         for width in [390.0, 801.0, 951.0] {
-            let keys = geometry(width)
+            let keys = letterGeometry(width)
             let decoder = SwipeDecoder(keys: keys)
             let pitch = keys[0].1.width
             var misses = [String]()
@@ -2264,7 +2252,7 @@ final class SwipeTests: XCTestCase {
     }
 
     func testSwipeModelCanBeShedWithoutLosingGeometryOrReloadingOnTouch() {
-        let keys = geometry(390)
+        let keys = letterGeometry(390)
         let decoder = SwipeDecoder(keys: keys)
         let path = gesture("hello", keys: keys)
         weak var previous: SwipeModel?
@@ -2297,7 +2285,7 @@ final class SwipeTests: XCTestCase {
     func testRecognitionAcrossDisplays() {
         XCTAssertGreaterThan(SwipeLexicon.shared.buckets.reduce(0) { $0 + $1.count }, 45_000)
         for width in [390.0, 466, 669, 951, 1194] {
-            let keys = geometry(width)
+            let keys = letterGeometry(width)
             let decoder = SwipeDecoder(keys: keys)
             for word in ["hello", "world", "coffee", "swipe", "keyboard", "monkey", "don't"] {
                 let path = gesture(word, keys: keys)
@@ -2307,7 +2295,7 @@ final class SwipeTests: XCTestCase {
     }
 
     func testEitherThumbAndAmbiguousPaths() {
-        let keys = geometry(951)
+        let keys = letterGeometry(951)
         let decoder = SwipeDecoder(keys: keys)
         for right in [true, false] {
             for word in ["give", "going", "very", "good"] {
@@ -2368,7 +2356,7 @@ final class SwipeTests: XCTestCase {
 
     func testSwipeTuningPrefersCommonWordsAndForgivesImprecisePaths() {
         for width in [390.0, 801.0] {
-            let keys = geometry(width)
+            let keys = letterGeometry(width)
             let decoder = SwipeDecoder(keys: keys)
             let pitch = keys[0].1.width
             let rowHeight = keys[0].1.height
@@ -5494,7 +5482,7 @@ final class UserDictionaryTests: XCTestCase {
 final class DictationTests: XCTestCase {
     @MainActor
     func testDictationPreviewAndFinishingUseTheSameSpacing() throws {
-        let panel = DictationPanel(smartCleanup: true)
+        let panel = DictationPanel(mode: .smart)
         func transcript(in view: UIView) -> UITextView? {
             if let text = view as? UITextView { return text }
             for child in view.subviews {
@@ -6621,7 +6609,7 @@ final class DictationTests: XCTestCase {
         // 1. Direct capture in preview mode.
         controller.start(
             input: .app,
-            smartCleanup: true,
+            mode: .smart,
             context: DictationCleanupContext()
         )
         await fulfillment(of: [listeningExp], timeout: 5)
@@ -6647,7 +6635,7 @@ final class DictationTests: XCTestCase {
         // 2. Extension without Full Access shows actionable Full Access notice (never delegates to Apple keyboard).
         controller.start(
             input: .keyboard(microphoneView: UIView(), hasFullAccess: false),
-            smartCleanup: true,
+            mode: .smart,
             context: DictationCleanupContext()
         )
         if case let .error(title, _, action) = controller.state {
@@ -6666,7 +6654,7 @@ final class DictationTests: XCTestCase {
             controller.onStateChange = { if case .listening = $0 { listening.fulfill() } }
             controller.start(
                 input: .keyboard(microphoneView: icon, hasFullAccess: true),
-                smartCleanup: true,
+                mode: .smart,
                 context: DictationCleanupContext()
             )
             await fulfillment(of: [listening], timeout: 5)
@@ -6809,7 +6797,7 @@ final class DictationTests: XCTestCase {
         let engine = PendingEngine()
         let controller = DictationController(engine: engine)
         controller.start(input: .keyboard(microphoneView: UIView(), hasFullAccess: true),
-                         smartCleanup: false, context: DictationCleanupContext())
+                         mode: .verbatim, context: DictationCleanupContext())
         await fulfillment(of: [engine.started], timeout: 5)
         controller.cancel()
         XCTAssertNil(engine.continuation)
@@ -6897,7 +6885,7 @@ final class DictationTests: XCTestCase {
         controller.onDeliver = { _ in deliveredCount += 1 }
         controller.start(
             input: .app,
-            smartCleanup: true,
+            mode: .smart,
             context: DictationCleanupContext()
         )
         await fulfillment(of: [engine.started], timeout: 5)
@@ -7305,23 +7293,6 @@ final class DictationTests: XCTestCase {
             }
         }
 
-        func findControl<T: UIView>(_ type: T.Type, id: String, in view: UIView) -> T? {
-            if let match = view as? T, match.accessibilityIdentifier == id { return match }
-            for child in view.subviews {
-                if let match = findControl(type, id: id, in: child) { return match }
-            }
-            return nil
-        }
-
-        func findButton(label: String, in view: UIView) -> UIButton? {
-            guard !view.isHidden else { return nil }
-            if let button = view as? UIButton, button.accessibilityLabel == label { return button }
-            for child in view.subviews {
-                if let match = findButton(label: label, in: child) { return match }
-            }
-            return nil
-        }
-
         let engine = MockEngine()
         let cleaner = CapturingCleaner()
         let controller = DictationController(engine: engine, cleaner: cleaner)
@@ -7590,23 +7561,6 @@ final class DictationTests: XCTestCase {
                     : "Dear Team,\n\nSorry I'm running late."
                 return DictationCleanupResult(text: text, raw: rawPrompt, usedLocalLLM: true)
             }
-        }
-
-        func findControl<T: UIView>(_ type: T.Type, id: String, in view: UIView) -> T? {
-            if let match = view as? T, match.accessibilityIdentifier == id { return match }
-            for child in view.subviews {
-                if let match = findControl(type, id: id, in: child) { return match }
-            }
-            return nil
-        }
-
-        func findButton(label: String, in view: UIView) -> UIButton? {
-            guard !view.isHidden else { return nil }
-            if let button = view as? UIButton, button.accessibilityLabel == label { return button }
-            for child in view.subviews {
-                if let match = findButton(label: label, in: child) { return match }
-            }
-            return nil
         }
 
         let engine = MockEngine()
@@ -7879,23 +7833,6 @@ final class DictationTests: XCTestCase {
             }
         }
 
-        func findControl<T: UIView>(_ type: T.Type, id: String, in view: UIView) -> T? {
-            if let match = view as? T, match.accessibilityIdentifier == id { return match }
-            for child in view.subviews {
-                if let match = findControl(type, id: id, in: child) { return match }
-            }
-            return nil
-        }
-
-        func findButton(label: String, in view: UIView) -> UIButton? {
-            guard !view.isHidden else { return nil }
-            if let button = view as? UIButton, button.accessibilityLabel == label { return button }
-            for child in view.subviews {
-                if let match = findButton(label: label, in: child) { return match }
-            }
-            return nil
-        }
-
         let engine = MockEngine()
         let cleaner = ControlledCleaner()
         let controller = DictationController(engine: engine, cleaner: cleaner)
@@ -8083,23 +8020,6 @@ final class DictationTests: XCTestCase {
             }
         }
 
-        func findControl<T: UIView>(_ type: T.Type, id: String, in view: UIView) -> T? {
-            if let match = view as? T, match.accessibilityIdentifier == id { return match }
-            for child in view.subviews {
-                if let match = findControl(type, id: id, in: child) { return match }
-            }
-            return nil
-        }
-
-        func findButton(label: String, in view: UIView) -> UIButton? {
-            guard !view.isHidden else { return nil }
-            if let button = view as? UIButton, button.accessibilityLabel == label { return button }
-            for child in view.subviews {
-                if let match = findButton(label: label, in: child) { return match }
-            }
-            return nil
-        }
-
         let engine = MockEngine()
         let cleaner = WindowCleaner()
         let controller = DictationController(engine: engine, cleaner: cleaner)
@@ -8219,22 +8139,6 @@ final class DictationTests: XCTestCase {
                 DictationCleanupResult(text: "Polite replacement.", raw: rawPrompt, usedLocalLLM: true)
             }
         }
-        func findControl<T: UIView>(_ type: T.Type, id: String, in view: UIView) -> T? {
-            if let match = view as? T, match.accessibilityIdentifier == id { return match }
-            for child in view.subviews {
-                if let match = findControl(type, id: id, in: child) { return match }
-            }
-            return nil
-        }
-        func findButton(label: String, in view: UIView) -> UIButton? {
-            guard !view.isHidden else { return nil }
-            if let button = view as? UIButton, button.accessibilityLabel == label { return button }
-            for child in view.subviews {
-                if let match = findButton(label: label, in: child) { return match }
-            }
-            return nil
-        }
-
         let engine = MockEngine()
         let controller = DictationController(engine: engine, cleaner: SimpleCleaner())
         let host = MockKeyboardHost()
@@ -8853,15 +8757,6 @@ final class SwipeEditingTests: XCTestCase {
 }
 
 final class ContextualPredictionTests: XCTestCase {
-    private func geometry(_ width: CGFloat) -> [(String, CGRect)] {
-        let size = CGSize(width: width, height: KeyboardLayout.preferredHeight(width: width, compactHeight: false))
-        let layout = KeyboardLayout(size: size, layer: .letters, showsGlobe: true)
-        return layout.placements().compactMap {
-            guard $0.key.isLetter, case .text(let label) = $0.key else { return nil }
-            return (label, $0.frame)
-        }
-    }
-
     private func center(_ letter: String, in keys: [(String, CGRect)]) -> CGPoint {
         let frame = keys.first { $0.0 == letter }!.1
         return CGPoint(x: frame.midX, y: frame.midY)
@@ -9370,7 +9265,7 @@ final class ContextualPredictionTests: XCTestCase {
 
     func testContextualSwipeDecodingResolvesAmbiguousAndDriftedPaths() {
         for width in [390.0, 801.0] {
-            let keys = geometry(width)
+            let keys = letterGeometry(width)
             let decoder = SwipeDecoder(keys: keys)
 
             // Drifting between 'k' and 'm' while swiping "like" after "It still feels " picks "like", not "lime".
@@ -9423,7 +9318,7 @@ final class ContextualPredictionTests: XCTestCase {
     }
 
     func testContextualSwipeDecodingIsOrderIndependent() {
-        let keys = geometry(390)
+        let keys = letterGeometry(390)
         let decoder = SwipeDecoder(keys: keys)
         let l = center("l", in: keys)
         let i = center("i", in: keys)
@@ -13431,13 +13326,6 @@ final class ThemePackTests: XCTestCase {
         settings.onChange = { prefs = $0 }
         settings.layoutIfNeeded()
 
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
-            return matches
-        }
-
         let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
             $0.numberOfSegments == 4 && $0.titleForSegment(at: 3) == "Themes"
         })
@@ -13515,13 +13403,6 @@ final class ThemePackTests: XCTestCase {
         settings.overrideUserInterfaceStyle = .light
         settings.frame = CGRect(x: 0, y: 0, width: 390, height: 255)
         settings.layoutIfNeeded()
-
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
-            return matches
-        }
 
         let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
             $0.numberOfSegments == 4 && $0.titleForSegment(at: 3) == "Themes"
@@ -13641,14 +13522,6 @@ final class ThemePackTests: XCTestCase {
         let classicLetterButton = KeyButton(key: .text("q"), inToolbar: false, appearance: classicMonkeyLight)
         classicLetterButton.configure(shift: .off, layer: .letters, returnType: .default, showHints: true)
         classicLetterButton.showsPressPopup = false
-
-        func labelWithText(_ expected: String, in view: UIView) -> UILabel? {
-            for subview in view.subviews {
-                if let label = subview as? UILabel, label.text == expected { return label }
-                if let found = labelWithText(expected, in: subview) { return found }
-            }
-            return nil
-        }
 
         let hintText = try XCTUnwrap(Key.text("q").alternate)
         let hintLabel = try XCTUnwrap(labelWithText(hintText, in: classicLetterButton))
@@ -14237,13 +14110,6 @@ final class ThemePackTests: XCTestCase {
         keyboard.showSettings()
         let settings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
 
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
-            return matches
-        }
-
         let tabBar = try XCTUnwrap(findViews(of: UISegmentedControl.self, in: settings).first {
             $0.accessibilityIdentifier == "settings.tabs"
         })
@@ -14435,13 +14301,6 @@ final class ThemePackTests: XCTestCase {
         keyboard.host = host
         keyboard.reloadPreferences()
         XCTAssertEqual(keyboard.currentAppearance.colorTheme?.id, ColorThemes.nordLight.id)
-
-        func findViews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
-            var matches = [T]()
-            if let match = view as? T { matches.append(match) }
-            for subview in view.subviews { matches.append(contentsOf: findViews(of: type, in: subview)) }
-            return matches
-        }
 
         keyboard.showSettings()
         let settings = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? KeyboardSettings }.first)
@@ -15061,14 +14920,6 @@ final class FieldLayoutTests: XCTestCase {
 
         // Borderless pressed ink keeps >= 4.5:1 contrast over the highlight composited onto the tray
         // across all built-in themes (including GitHub Light Default on the light system backdrop).
-        func labelWithText(_ expected: String, in view: UIView) -> UILabel? {
-            for subview in view.subviews {
-                if let label = subview as? UILabel, label.text == expected { return label }
-                if let found = labelWithText(expected, in: subview) { return found }
-            }
-            return nil
-        }
-
         for theme in ColorThemes.all {
             for backdropIsDark in [nil, false, true] as [Bool?] {
                 let candidate = KeyboardPalette(theme: theme, systemBackdropIsDark: backdropIsDark)

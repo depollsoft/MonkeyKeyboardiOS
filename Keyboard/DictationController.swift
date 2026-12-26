@@ -72,20 +72,6 @@ final class DictationController {
             self.capturedAfter = capturedAfter
         }
 
-        init(
-            cleanedText: String,
-            rawText: String,
-            usedSmartCleanup: Bool,
-            usedLocalLLM: Bool
-        ) {
-            self.init(
-                cleanedText: cleanedText,
-                rawText: rawText,
-                mode: usedSmartCleanup ? .smart : .verbatim,
-                usedLocalLLM: usedLocalLLM
-            )
-        }
-
         /// Formats cleaned and raw text against the live cursor context right at insertion time.
         @MainActor
         func formatted(
@@ -160,10 +146,6 @@ final class DictationController {
         engine.setLocale(language.speechLocale)
     }
 
-    func setSmartCleanup(_ enabled: Bool) {
-        setMode(enabled ? .smart : .verbatim)
-    }
-
     func setMode(_ newMode: DictationCleanupMode) {
         mode = newMode
         switch state {
@@ -192,10 +174,6 @@ final class DictationController {
                 break
             }
         }
-    }
-
-    func start(input: SpeechInput, smartCleanup: Bool, context: DictationCleanupContext) {
-        start(input: input, mode: smartCleanup ? .smart : .verbatim, context: context)
     }
 
     func start(input: SpeechInput, mode: DictationCleanupMode, context: DictationCleanupContext) {
