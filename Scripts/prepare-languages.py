@@ -114,18 +114,25 @@ def extract_wiki_sentences(parquet_path: Path, lang: str, max_sentences: int) ->
     import pyarrow.parquet as pq
 
     batches = pq.ParquetFile(parquet_path).iter_batches(batch_size=512, columns=["text"])
+    paragraphs = (row for batch in batches for row in batch.column(0).to_pylist())
+    return wiki_sentences(paragraphs, lang, max_sentences)
+
+
+def wiki_sentences(paragraphs, lang: str, max_sentences: int) -> list[str]:
     sentences = []
     splitter = re.compile(r"(?<=[.!?؟;])\s+|\n+") if lang == "el" else re.compile(r"(?<=[.!?؟])\s+|\n+")
-    for batch in batches:
-        for raw in batch.column(0).to_pylist():
-            if not raw:
-                continue
-            for seg in splitter.split(raw):
-                seg = clean_text(lang, seg.strip())
-                if 15 <= len(seg) <= 200 and not seg.startswith(("==", "|", "*", "{", "http")):
-                    sentences.append(seg)
-                    if len(sentences) >= max_sentences:
-                        return sentences
+    for raw in paragraphs:
+        if not raw:
+            continue
+        # Recognize sof pasuq before applying the per-sentence length limit.
+        if lang == "he":
+            raw = clean_text(lang, raw)
+        for seg in splitter.split(raw):
+            seg = seg.strip() if lang == "he" else clean_text(lang, seg.strip())
+            if 15 <= len(seg) <= 200 and not seg.startswith(("==", "|", "*", "{", "http")):
+                sentences.append(seg)
+                if len(sentences) >= max_sentences:
+                    return sentences
     return sentences
 
 

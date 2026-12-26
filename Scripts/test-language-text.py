@@ -31,6 +31,15 @@ class LanguageTextTests(unittest.TestCase):
         self.assertEqual(clean_text("he", "שָׁל֖וֹם"), "שלום")
         self.assertEqual(tokenize_for_predictor("he", "שלום׃עולם"), ["שלום", "<bos>", "עולם"])
 
+    def test_hebrew_verses_split_before_the_length_limit(self):
+        prepare = runpy.run_path(str(Path(__file__).with_name("prepare-languages.py")))
+        first = "שלום " * 22 + "עולם"
+        second = "בית־ספר " * 15 + "חדש"
+        paragraph = f"{first}׃ {second}׃"
+        self.assertGreater(len(paragraph), 200)
+        self.assertEqual(prepare["wiki_sentences"]([paragraph], "he", 2),
+                         [first + ".", second.replace("־", " ") + "."])
+
     def test_other_language_rules(self):
         self.assertEqual(clean_text("ar", "شُكْرًا"), "شكرا")
         self.assertEqual(clean_text("fa", "مي\u200cكنم"), "می کنم")
