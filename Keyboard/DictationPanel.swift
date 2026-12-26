@@ -74,10 +74,6 @@ final class DictationPanel: UIView {
         apply(state: .starting)
     }
 
-    convenience init(smartCleanup: Bool) {
-        self.init(mode: smartCleanup ? .smart : .verbatim)
-    }
-
     required init?(coder: NSCoder) { fatalError() }
 
     func applyAppearance(_ appearance: KeyboardAppearance) {
@@ -355,10 +351,6 @@ final class DictationPanel: UIView {
         self.isEditingSelection = editingSelection
         refreshContextChip()
         refreshModeDependentCopy()
-    }
-
-    func updateSmartCleanup(_ enabled: Bool) {
-        updateMode(enabled ? .smart : .verbatim)
     }
 
     private func syncModeControl() {

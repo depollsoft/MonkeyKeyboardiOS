@@ -3719,14 +3719,6 @@ private final class ToolbarActionButton: UIControl {
         accessibilityLabel = label
     }
 
-    func applyTheme(_ theme: KeyboardPreferences.Theme) {
-        applyAppearance(KeyboardAppearance(
-            style: theme,
-            colorTheme: appearance.colorTheme,
-            showsKeyBackgrounds: appearance.showsKeyBackgrounds
-        ))
-    }
-
     func applyAppearance(_ appearance: KeyboardAppearance) {
         self.appearance = appearance
         iconView.tintColor = appearance.palette?.toolbarIcon ?? .secondaryLabel

@@ -702,7 +702,6 @@ final class MultilingualKeyboardTests: MultilingualTestCase {
     func testKeyboardViewCommitSwipeAcrossMultilingualScripts() throws {
         final class SwipeHost: KeyboardHost {
             var text = ""
-            var switchCount = 0
             var beforeCursor: String? { text }
             var afterCursor: String? { nil }
             var hasSelection: Bool { false }
@@ -725,7 +724,6 @@ final class MultilingualKeyboardTests: MultilingualTestCase {
             }
             func moveCursor(by offset: Int) {}
             func configureGlobe(_ button: UIControl) {}
-            func switchToNextKeyboard() { switchCount += 1 }
         }
 
         let host = SwipeHost()

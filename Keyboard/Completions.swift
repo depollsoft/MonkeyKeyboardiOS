@@ -2725,14 +2725,6 @@ final class SuggestionBar: UIView {
         }
     }
 
-    func applyTheme(_ theme: KeyboardPreferences.Theme) {
-        applyAppearance(KeyboardAppearance(
-            style: theme,
-            colorTheme: appearance.colorTheme,
-            showsKeyBackgrounds: appearance.showsKeyBackgrounds
-        ))
-    }
-
     func applyAppearance(_ appearance: KeyboardAppearance) {
         self.appearance = appearance
         hintLabel.textColor = appearance.palette?.panelSecondaryText ?? .secondaryLabel
@@ -3063,14 +3055,6 @@ private final class SuggestionButton: UIButton {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    func applyTheme(_ theme: KeyboardPreferences.Theme) {
-        applyAppearance(KeyboardAppearance(
-            style: theme,
-            colorTheme: appearance.colorTheme,
-            showsKeyBackgrounds: appearance.showsKeyBackgrounds
-        ))
-    }
 
     func applyAppearance(_ appearance: KeyboardAppearance) {
         self.appearance = appearance

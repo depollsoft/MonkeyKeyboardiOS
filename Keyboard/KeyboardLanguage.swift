@@ -121,10 +121,6 @@ enum KeyboardLanguage: String, CaseIterable, Codable, Hashable, Identifiable, Se
         }
     }
 
-    var shortCode: String {
-        rawValue.uppercased()
-    }
-
     var layoutName: String {
         switch self {
         case .english, .portuguese, .italian, .turkish, .indonesian, .vietnamese, .dutch, .polish, .romanian: "QWERTY"

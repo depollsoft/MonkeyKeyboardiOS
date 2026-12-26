@@ -651,7 +651,6 @@ struct KeyboardAppearance: Equatable, Hashable, Sendable {
     }
 
     static let defaultAdaptive = KeyboardAppearance(style: .adaptive, colorTheme: nil)
-    static let defaultClassic = KeyboardAppearance(style: .classic, colorTheme: nil)
 
     @MainActor
     var usesAdaptiveMaterial: Bool {
@@ -662,7 +661,6 @@ struct KeyboardAppearance: Equatable, Hashable, Sendable {
 /// Curated built-in theme pack based on MonkeySSH's, limited to palettes we can redistribute
 /// (signature Monkey Dark/Light plus popular themes from iTerm2-Color-Schemes).
 enum ColorThemes {
-    static let systemThemeID = ""
     static let defaultDarkThemeID = "monkey-dark"
     static let defaultLightThemeID = "monkey-light"
 

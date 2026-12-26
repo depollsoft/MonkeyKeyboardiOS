@@ -119,19 +119,6 @@ struct DictationCleanupContext: Equatable, Sendable {
         if language == .greek && end == ";" { return true }
         return ".!?…؟".contains(end)
     }
-
-    func withPreset(_ preset: PromptContextPreset) -> DictationCleanupContext {
-        DictationCleanupContext(
-            beforeCursor: beforeCursor,
-            afterCursor: afterCursor,
-            capitalization: capitalization,
-            selectedText: selectedText,
-            fieldTraits: fieldTraits,
-            conversation: conversation,
-            explicitPreset: preset,
-            language: language
-        )
-    }
 }
 
 struct DictationCleanupResult: Equatable, Sendable {
