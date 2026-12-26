@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare vocabularies, localized emoji overlays, and train/dev/test corpora for 9 languages.
+"""Prepare vocabularies, localized emoji overlays, and train/dev/test corpora for 19 languages.
 
 Sources (all open-licensed; see Keyboard/Words.md and DataCreditsView.swift):
 - FrequencyWords 2018 (CC BY-SA 4.0, OpenSubtitles 2018)
@@ -15,9 +15,10 @@ import bz2
 import hashlib
 import json
 import re
-import unicodedata
 from collections import Counter
 from pathlib import Path
+
+from language_text import clean_text, lower_for
 
 LANGS = [
     "es", "fr", "de", "pt", "it", "ru", "ar", "tr", "id",
@@ -93,59 +94,6 @@ EXCLUDED = {
     "ro": {"pulă", "pula", "pizdă", "pizda", "muie", "fut", "fute", "căcat", "cacat", "curvă", "the", "and", "ant", "xii", "point", "poirot"},
 }
 
-ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
-HEBREW_NIQQUD = re.compile(r"[\u0591-\u05C7]")
-
-
-def clean_arabic(text: str) -> str:
-    return ARABIC_DIACRITICS.sub("", text)
-
-
-def clean_persian(text: str) -> str:
-    text = ARABIC_DIACRITICS.sub("", text)
-    text = (
-        text.replace("\u064A", "\u06CC")  # Arabic yeh -> Persian yeh
-        .replace("\u0649", "\u06CC")      # Alef maksura -> Persian yeh
-        .replace("\u0643", "\u06A9")      # Arabic kaf -> Persian kaf
-        .replace("\u06C0", "\u0647")      # Heh with yeh above -> heh
-        .replace("\u200C", " ")           # ZWNJ -> word boundary space
-    )
-    return text
-
-
-def clean_hebrew(text: str) -> str:
-    return HEBREW_NIQQUD.sub("", text)
-
-
-def clean_romanian(text: str) -> str:
-    return (
-        text.replace("ş", "ș")
-        .replace("Ş", "Ș")
-        .replace("ţ", "ț")
-        .replace("Ţ", "Ț")
-    )
-
-
-def clean_text(lang: str, text: str) -> str:
-    text = unicodedata.normalize("NFC", text)
-    if lang == "ar":
-        return clean_arabic(text)
-    if lang == "fa":
-        return clean_persian(text)
-    if lang == "he":
-        return clean_hebrew(text)
-    if lang == "ro":
-        return clean_romanian(text)
-    return text
-
-
-def tr_lower(s: str) -> str:
-    return s.replace("I", "ı").replace("İ", "i").lower()
-
-
-def lower_for(lang: str, s: str) -> str:
-    return tr_lower(s) if lang == "tr" else s.lower()
-
 
 def extract_tatoeba(path: Path, lang: str) -> list[str]:
     sentences = []
@@ -165,14 +113,23 @@ def extract_wiki_sentences(parquet_path: Path, lang: str, max_sentences: int) ->
         return []
     import pyarrow.parquet as pq
 
-    table = pq.read_table(parquet_path, columns=["text"])
+    batches = pq.ParquetFile(parquet_path).iter_batches(batch_size=512, columns=["text"])
+    paragraphs = (row for batch in batches for row in batch.column(0).to_pylist())
+    return wiki_sentences(paragraphs, lang, max_sentences)
+
+
+def wiki_sentences(paragraphs, lang: str, max_sentences: int) -> list[str]:
     sentences = []
     splitter = re.compile(r"(?<=[.!?؟;])\s+|\n+") if lang == "el" else re.compile(r"(?<=[.!?؟])\s+|\n+")
-    for raw in table["text"].to_pylist():
+    for raw in paragraphs:
         if not raw:
             continue
+        # Sof pasuq ends a verse even without a space. Supply the separator
+        # before normalization turns it into an ordinary period.
+        if lang == "he":
+            raw = clean_text(lang, raw.replace("\u05C3", "\u05C3 "))
         for seg in splitter.split(raw):
-            seg = clean_text(lang, seg.strip())
+            seg = seg.strip() if lang == "he" else clean_text(lang, seg.strip())
             if 15 <= len(seg) <= 200 and not seg.startswith(("==", "|", "*", "{", "http")):
                 sentences.append(seg)
                 if len(sentences) >= max_sentences:
@@ -239,7 +196,7 @@ def split_sentences(sentences: list[str], dev_target: int = 3000, test_target: i
 
 def build_german_casing(sentences: list[str]) -> dict[str, str]:
     """Measure non-sentence-initial capitalization ratio from real German prose/sentences.
-    Words capitalized >75% of the time mid-sentence are German nouns (or proper nouns)."""
+    Require at least four uppercase samples and a mid-sentence uppercase rate of at least 72%."""
     upper_counts: Counter[str] = Counter()
     lower_counts: Counter[str] = Counter()
     for sent in sentences:

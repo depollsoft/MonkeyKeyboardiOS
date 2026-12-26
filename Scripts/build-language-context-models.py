@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build Keyboard/ContextModel_<lang>.bin (MKLM v1) for the 9 additional languages.
+"""Build Keyboard/ContextModel_<lang>.bin (MKLM v1) for the 19 additional languages.
 
 Combines:
 - Training split sentences (Tatoeba CC BY 2.0 FR + Wikipedia CC BY-SA 4.0)
-- Google Books Ngram Frequency v3 2-grams and 3-grams (CC BY 3.0) where available (es, fr, de, it, ru)
+- Google Books Ngram Frequency v3 2-grams and 3-grams (CC BY 3.0) where available (es, fr, de, it, ru, he)
 - Bundled Keyboard/Words_<lang>.txt vocabulary (CC BY-SA 4.0)
 """
 
@@ -14,9 +14,10 @@ import csv
 import math
 import re
 import struct
-import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from language_text import clean_text, lower_for
 
 MAGIC = b"MKLM"
 VERSION = 1
@@ -29,34 +30,6 @@ LANGS = [
     "es", "fr", "de", "pt", "it", "ru", "ar", "tr", "id",
     "vi", "nl", "pl", "fa", "uk", "sv", "he", "el", "cs", "ro",
 ]
-ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
-HEBREW_NIQQUD = re.compile(r"[\u0591-\u05C7]")
-
-
-def clean_text(lang: str, text: str) -> str:
-    text = unicodedata.normalize("NFC", text)
-    if lang == "ar":
-        return ARABIC_DIACRITICS.sub("", text)
-    if lang == "fa":
-        text = ARABIC_DIACRITICS.sub("", text)
-        return (
-            text.replace("\u064A", "\u06CC")
-            .replace("\u0649", "\u06CC")
-            .replace("\u0643", "\u06A9")
-            .replace("\u06C0", "\u0647")
-            .replace("\u200C", " ")
-        )
-    if lang == "he":
-        return HEBREW_NIQQUD.sub("", text)
-    if lang == "ro":
-        return text.replace("ş", "ș").replace("Ş", "Ș").replace("ţ", "ț").replace("Ţ", "Ț")
-    return text
-
-
-def lower_for(lang: str, s: str) -> str:
-    if lang == "tr":
-        return s.replace("I", "ı").replace("İ", "i").lower()
-    return s.lower()
 
 
 def tokenize(lang: str, text: str) -> list[str]:
@@ -162,7 +135,7 @@ def build_for_language(
                     corpus_bi[(BOS, toks[0])] += 1
                 if toks[-1] in allowed:
                     corpus_bi[(toks[-1], EOS)] += 1
-                if len(toks) >= 2 and toks[0] in allowed and toks[1] in allowed:
+                if toks[0] in allowed and toks[1] in allowed:
                     corpus_tri[(BOS, toks[0], toks[1])] += 1
                 for i in range(len(toks) - 1):
                     w1, w2 = toks[i], toks[i + 1]
